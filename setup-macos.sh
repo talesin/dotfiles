@@ -166,10 +166,18 @@ function install-node-extras() {
 	npm install -g typescript cdk
 }
 
+# The login shell in the directory record. $SHELL keeps the value from login,
+# so it lags behind a chsh until the next one.
+function login-shell() {
+	dscl . -read "/Users/$USER" UserShell 2>/dev/null | sed -n 's/^UserShell: //p'
+}
+
+# chsh without a user name changes the shell of the user it runs as, which
+# under sudo is root.
 function use-brew-zsh() {
-	if [ "$SHELL" != "/opt/homebrew/bin/zsh" ]; then
+	if ! brew-zsh-in-use; then
 		echo "Change shell to zsh"
-		sudo chsh -s /opt/homebrew/bin/zsh 
+		sudo chsh -s /opt/homebrew/bin/zsh "$USER"
 	fi
 }
 
@@ -224,7 +232,7 @@ function coursier-installed() { is-installed cs && is-installed scala; }
 function xcode-ready() { xcode-selected && xcodebuild -license check >/dev/null 2>&1; }
 function node-extras-installed() { is-installed tsc && is-installed cdk; }
 function powerline-installed() { find "$HOME/Library/Fonts" -iname '*powerline*' 2>/dev/null | grep -q .; }
-function brew-zsh-in-use() { [ "$SHELL" = "/opt/homebrew/bin/zsh" ]; }
+function brew-zsh-in-use() { [ "$(login-shell)" = "/opt/homebrew/bin/zsh" ]; }
 
 add-step install-brew              "Homebrew"                                  brew-installed
 add-step install-brew-packages     "Brewfile.macos: install and upgrade"

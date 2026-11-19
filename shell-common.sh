@@ -58,9 +58,16 @@ if is-mac; then
   test -e "${HOME}/.iterm2_shell_integration.zsh" && source "${HOME}/.iterm2_shell_integration.zsh"
 fi
 
-# Homebrew shellenv (works for both shells)
+# Homebrew shellenv (works for both shells). brew shellenv prepends its
+# directories unless PATH already starts with them, and ~/.local/bin goes in
+# front below, so a nested shell would add them again at every level. A shell
+# that inherited the Homebrew environment skips the eval: everything it sets is
+# exported.
 if is-installed brew; then
-  eval "$(brew shellenv)"
+  case ":$PATH:" in
+    *":${HOMEBREW_PREFIX:-/nonexistent}/bin:"*) ;;
+    *) eval "$(brew shellenv)" ;;
+  esac
 fi
 
 # brew shellenv prepends /opt/homebrew/bin, which would put a Homebrew or

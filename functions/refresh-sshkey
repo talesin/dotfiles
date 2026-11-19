@@ -10,10 +10,15 @@ while [[ -z $retry ]]; do
             killall -9 ssh-agent > /dev/null 2>&1
         fi
 
-        if [ ! -f "$SSH_ENV" ] || ! pgrep -u "$(id -u)" ssh-agent > /dev/null; then
+        # $SSH_ENV may describe an agent that died with the last boot, and
+        # another ssh-agent (launchd's on macOS) can be running meanwhile, so
+        # the test is whether the recorded agent answers.
+        [ -f "$SSH_ENV" ] && source "$SSH_ENV" > /dev/null
+        ssh-add -l > /dev/null 2>&1
+        if [ $? -eq 2 ]; then
             ssh-agent > "$SSH_ENV"
+            source "$SSH_ENV" > /dev/null
         fi
-        source "$SSH_ENV" > /dev/null
     fi
     retry=1
 done
