@@ -8,6 +8,8 @@ if [[ ! -z $FORCE ]] || [ $UPDATED -lt $YESTERDAY ]; then
   read -q update
   if [ $update = "y" ]; then
     is-installed brew && brew update && brew upgrade
+    # Zellij.app holds a copy of the zellij binary; keep it at the upgraded version.
+    [ -d "$HOME/Applications/Zellij.app" ] && zellij setup --install-desktop-entry
     is-installed apt && sudo apt update && sudo apt upgrade -y
     is-installed dotnet && update-dotnet
   fi

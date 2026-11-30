@@ -198,10 +198,12 @@ function install-zellij-launcher() {
 	local zellij_app="$HOME/Applications/Zellij.app"
 	local launcher_app="$HOME/Applications/Zellij 💻.app"
 
-	if [ ! -d "$zellij_app" ]; then
-		echo "Installing Zellij.app"
-		zellij setup --install-desktop-entry
-	fi
+	# Zellij.app holds a copy of the zellij binary, which `brew upgrade` leaves
+	# behind. An app older than the Homebrew client serves its sessions with the
+	# old version, and `zellij action rename-pane` from a pane then has no effect.
+	# The install replaces an older copy and leaves a current one alone.
+	echo "Installing Zellij.app"
+	zellij setup --install-desktop-entry
 
 	echo "Installing $launcher_app"
 	rm -rf "$launcher_app"

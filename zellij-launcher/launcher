@@ -5,8 +5,8 @@
 # always starts a session with a generated name.
 #
 # `open -n` starts Zellij.app through LaunchServices, so the window belongs to the
-# signed app (tray icon, desktop notifications) and gets the login shell environment.
-# When Zellij is already running, the new instance hands its window over and exits.
+# signed app (tray icon, desktop notifications). When Zellij is already running, the
+# new instance hands its window over and exits.
 #
 # Zellij.app starts without the shell profile, so its server would listen in the
 # per-user $TMPDIR while every shell pane, which gets ZELLIJ_SOCKET_DIR from
@@ -14,14 +14,23 @@
 # then waits forever on a socket that does not exist. Passing the same directory
 # keeps the app's server and its panes in agreement. Keep it in step with
 # profile.d/env.
+#
+# The server also resolves the commands of `Run` keybinds (pwsh, ssh) against its
+# own PATH, which under LaunchServices is only the system directories, so a
+# Homebrew command is not found and its pane never opens. The PATH a login shell
+# builds is passed along with the socket directory.
+#
+# LaunchServices also starts the app in /, which a newly created session would take
+# as the directory of its first pane, so the home directory is named instead.
 
 SESSION="💻"
 ZELLIJ_APP="$HOME/Applications/Zellij.app"
 SOCKET_DIR="${ZELLIJ_SOCKET_DIR:-/tmp/zellij}"
+LOGIN_PATH="$("${SHELL:-/bin/zsh}" -lc 'printf %s "$PATH"' </dev/null 2>/dev/null)"
 
 if [ ! -d "$ZELLIJ_APP" ]; then
 	/usr/bin/osascript -e 'display alert "Zellij.app is not installed" message "Run: zellij setup --install-desktop-entry"'
 	exit 1
 fi
 
-exec /usr/bin/open -n --env "ZELLIJ_SOCKET_DIR=$SOCKET_DIR" -a "$ZELLIJ_APP" --args terminal --create "$SESSION"
+exec /usr/bin/open -n --env "ZELLIJ_SOCKET_DIR=$SOCKET_DIR" --env "PATH=${LOGIN_PATH:-$PATH}" -a "$ZELLIJ_APP" --args terminal --create --working-directory "$HOME" "$SESSION"
