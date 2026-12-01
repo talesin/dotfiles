@@ -233,6 +233,11 @@ function xcode-ready() { xcode-selected && xcodebuild -license check >/dev/null 
 function node-extras-installed() { is-installed tsc && is-installed cdk; }
 function powerline-installed() { find "$HOME/Library/Fonts" -iname '*powerline*' 2>/dev/null | grep -q .; }
 function brew-zsh-in-use() { [ "$(login-shell)" = "/opt/homebrew/bin/zsh" ]; }
+function zellij-launcher-current() {
+	local launcher_app="$HOME/Applications/Zellij 💻.app"
+	cmp -s "$DIR/zellij-launcher/launcher" "$launcher_app/Contents/MacOS/launcher" &&
+		cmp -s "$DIR/zellij-launcher/Info.plist" "$launcher_app/Contents/Info.plist"
+}
 
 add-step install-brew              "Homebrew"                                  brew-installed
 add-step install-brew-packages     "Brewfile.macos: install and upgrade"
@@ -241,7 +246,7 @@ add-step install-iterm-integration "iTerm2 shell integration"                  i
 add-step install-coursier          "Scala tooling (coursier setup)"            coursier-installed
 add-step apply-dotfiles            "Symlink the dotfiles into place"
 add-step seed-gitconfig            "Git name and email in ~/.gitconfig"        git-identity-set
-add-step install-zellij-launcher   "Zellij launcher app"
+add-step install-zellij-launcher   "Zellij launcher app"                       zellij-launcher-current
 add-step install-xcode             "Select Xcode.app and accept its license"   xcode-ready
 add-step install-node              "Node.js via nvm"                           node-installed
 add-step install-node-extras       "Global npm packages (typescript, cdk)"     node-extras-installed
