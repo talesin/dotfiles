@@ -1,20 +1,129 @@
-# Wrap the claude CLI to switch config profiles via CLAUDE_CONFIG_DIR.
-# Default (no --secondary) invokes the CLI normally with CLAUDE_CONFIG_DIR unset so
-# Claude's own default (~/.claude) is used without interference. Pass --secondary to
-# explicitly point at ~/.claude-secondary and share history + plans from the primary profile.
-local secondary=0
+# Wrap the claude CLI to pick a config profile (primary or secondary) per directory.
+#
+# Profile resolution, first hit wins:
+#   1. --primary or --secondary on the command line (this run only, nothing written).
+#   2. The entry in ~/.config/claude-profiles with the longest path that equals $PWD
+#      or is an ancestor of it.
+#   3. The "default" line of that file.
+#   4. primary (also when the file is missing).
+#
+# ~/.config/claude-profiles holds one entry per line, blank lines and # lines ignored:
+#   default <primary|secondary>
+#   <primary|secondary> <absolute path>     (the path is the rest of the line)
+#
+# claude --primary --save / claude --secondary --save records $PWD against that
+# profile in the file (creating it with "default primary" when absent, replacing an
+# existing entry for the same path) and returns without launching Claude.
+#
+# Primary runs the CLI with CLAUDE_CONFIG_DIR untouched, so Claude's own default
+# (~/.claude) applies. Secondary points CLAUDE_CONFIG_DIR at ~/.claude-secondary,
+# which shares history + plans with the primary profile.
 local -a args
-local a
+local a line key value entry tmp
+local explicit="" save=0 has_primary=0 has_secondary=0
+local profile="" default_profile="" best_profile="" best_len=-1 lineno=0 existed=0
+local config="$HOME/.config/claude-profiles"
+local config_dir="$HOME/.claude-secondary"
+
 for a in "$@"; do
-  if [ "$a" = "--secondary" ]; then
-    secondary=1
-  else
-    args+=("$a")
-  fi
+  case "$a" in
+    --primary) has_primary=1 ;;
+    --secondary) has_secondary=1 ;;
+    --save) save=1 ;;
+    *) args+=("$a") ;;
+  esac
 done
 
-if [ "$secondary" = 1 ]; then
-  local config_dir="$HOME/.claude-secondary"
+if [ "$has_primary" = 1 ] && [ "$has_secondary" = 1 ]; then
+  echo "claude: --primary and --secondary cannot be combined" >&2
+  return 2
+fi
+if [ "$has_primary" = 1 ]; then
+  explicit=primary
+elif [ "$has_secondary" = 1 ]; then
+  explicit=secondary
+fi
+
+if [ "$save" = 1 ]; then
+  if [ -z "$explicit" ]; then
+    echo "claude: --save needs --primary or --secondary" >&2
+    return 2
+  fi
+  mkdir -p "$(dirname "$config")" || return 1
+  tmp="$config.tmp.$$"
+  [ -r "$config" ] && existed=1
+  {
+    if [ "$existed" = 1 ]; then
+      while IFS= read -r line || [ -n "$line" ]; do
+        key=${line%% *}
+        if [ "$key" = primary ] || [ "$key" = secondary ]; then
+          value=${line#* }
+          entry=${value%/}
+          if [ "$entry" = "${PWD%/}" ]; then
+            continue
+          fi
+        fi
+        printf '%s\n' "$line"
+      done < "$config"
+    else
+      printf '%s\n' "default primary"
+    fi
+    printf '%s %s\n' "$explicit" "$PWD"
+  } > "$tmp" || { rm -f "$tmp"; return 1; }
+  mv "$tmp" "$config" || { rm -f "$tmp"; return 1; }
+  echo "claude: $PWD -> $explicit (~/.config/claude-profiles)"
+  return 0
+fi
+
+if [ -n "$explicit" ]; then
+  profile=$explicit
+elif [ -r "$config" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    lineno=$((lineno + 1))
+    case "$line" in
+      ''|'#'*) continue ;;
+    esac
+    key=${line%% *}
+    if [ "$key" = "$line" ]; then
+      value=""
+    else
+      value=${line#* }
+    fi
+    case "$key" in
+      default)
+        if [ "$value" != primary ] && [ "$value" != secondary ]; then
+          echo "claude: $config line $lineno: unknown profile '$value' (use primary or secondary)" >&2
+          return 2
+        fi
+        default_profile=$value
+        ;;
+      primary|secondary)
+        if [ -z "$value" ]; then
+          echo "claude: $config line $lineno: missing path" >&2
+          return 2
+        fi
+        entry=${value%/}
+        case "$PWD/" in
+          "$entry"/*)
+            if [ "${#entry}" -gt "$best_len" ]; then
+              best_len=${#entry}
+              best_profile=$key
+            fi
+            ;;
+        esac
+        ;;
+      *)
+        echo "claude: $config line $lineno: unknown entry '$key'" >&2
+        return 2
+        ;;
+    esac
+  done < "$config"
+  profile=${best_profile:-${default_profile:-primary}}
+else
+  profile=primary
+fi
+
+if [ "$profile" = secondary ]; then
   # First-use setup: create the profile folder and share history + plans.
   if [ ! -d "$config_dir" ]; then
     mkdir -p "$config_dir"
