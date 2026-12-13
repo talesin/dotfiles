@@ -18,3 +18,14 @@ Fork and clone repo then run `setup.sh`.
 Step names are function names (`install-brew`, `apply-dotfiles`), the same names the failure summary uses in its `Retry:` lines. With no terminal and no `--yes`, the script installs nothing and exits with status 2.
 
 `--yes` does not suppress `sudo`: a step that needs it can still stop for a password. `seed-gitconfig` asks for a name and email on a terminal; under `--yes` it records the missing identity in the summary instead.
+
+## Claude Code settings
+
+The `install-claude-settings` step applies the files in `claude/` to `~/.claude`:
+
+- `claude/settings.json` is merged into `~/.claude/settings.json`. Where both set a value, the repository's value wins. Lists such as `permissions.allow` keep the machine's entries and gain the repository's. Keys that only the machine has are kept. A `statusLine` entry running `claude-statusline.sh primary` is added.
+- `claude/CLAUDE.global.md` is symlinked to `~/.claude/CLAUDE.md`, the instructions Claude Code loads in every project.
+
+A file the step would change is first copied to `<file>.backup-<timestamp>`. A settings file that is not a JSON object is left as it is and the step fails. The step needs `jq` and leaves `~/.claude-secondary` alone.
+
+These settings stay with the machine, so set them in `~/.claude/settings.json`: `model`, `permissions.additionalDirectories`, `extraKnownMarketplaces`, `enabledPlugins` and `autoMode`.

@@ -372,6 +372,7 @@ if is-wsl; then
 fi
 add-step apply-dotfiles     "Symlink the dotfiles into place"
 add-step seed-gitconfig     "Git name and email in ~/.gitconfig"  git-identity-set
+add-step install-claude-settings "Claude Code settings, status line and global instructions" claude-settings-current
 add-step install-node       "Node.js via nvm"                     node-installed
 add-step install-zsh        "zsh and Oh My Zsh"                   zsh-installed
 add-step install-bash       "Oh My Bash"                          bash-installed

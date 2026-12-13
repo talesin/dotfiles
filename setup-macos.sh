@@ -246,6 +246,7 @@ add-step install-iterm-integration "iTerm2 shell integration"                  i
 add-step install-coursier          "Scala tooling (coursier setup)"            coursier-installed
 add-step apply-dotfiles            "Symlink the dotfiles into place"
 add-step seed-gitconfig            "Git name and email in ~/.gitconfig"        git-identity-set
+add-step install-claude-settings   "Claude Code settings, status line and global instructions" claude-settings-current
 add-step install-zellij-launcher   "Zellij launcher app"                       zellij-launcher-current
 add-step install-xcode             "Select Xcode.app and accept its license"   xcode-ready
 add-step install-node              "Node.js via nvm"                           node-installed
