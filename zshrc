@@ -50,3 +50,8 @@ if [[ -n "$ZELLIJ" ]] && is-installed zellij; then
   add-zsh-hook preexec _zellij_resurrect_preexec
   add-zsh-hook precmd _zellij_resurrect_precmd
 fi
+
+# Cortex CLI completion (disable via /settings in cortex)
+if [[ -s ~/.zsh/completions/cortex.zsh ]]; then
+  source ~/.zsh/completions/cortex.zsh
+fi
