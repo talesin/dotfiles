@@ -34,7 +34,7 @@ cask "corretto"
 # by name (`helper = manager`) through /usr/local/bin/git-credential-manager
 cask "git-credential-manager"
 brew "coursier"
-brew "dotnet"
+brew "dotnet", link: false
 brew "powershell"
 
 # infrastructure as code — tenv shims terraform/terragrunt/tofu and switches versions
