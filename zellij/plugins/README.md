@@ -1,4 +1,4 @@
-# zellij-plugins
+# Zellij plugins
 
 `zellij-tab-title.wasm` is a background zellij plugin that keeps each tab's
 name in sync with the title of that tab's focused pane. It has no UI of its
@@ -11,7 +11,7 @@ this to tabs with several panes and to floating panes.
 
 ## Loading
 
-The plugin is loaded from the `load_plugins` block in `../zellij.kdl` by its
+The plugin is loaded from the `load_plugins` block in `../config.kdl` by its
 bare filename (`file:zellij-tab-title.wasm`), which zellij resolves against
 its plugin directory:
 
@@ -33,7 +33,7 @@ CLI resolves the `file:` path against its own working directory, so the grant
 is cached under a different key than the background instance checks.
 
 `apply-dotfiles` therefore seeds the grant directly into zellij's permission
-cache (`seed-zellij-plugin-permissions` in `../setup-common.sh`):
+cache (`seed-zellij-plugin-permissions` in `../../setup-common.sh`):
 
 - macOS: `~/Library/Caches/org.Zellij-Contributors.Zellij/permissions.kdl`
 - Linux: `${XDG_CACHE_HOME:-~/.cache}/zellij/permissions.kdl`

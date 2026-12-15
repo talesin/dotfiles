@@ -295,9 +295,9 @@ function apply-dotfiles() {
     link-dotfile "$dotfiles_dir/zshrc" ~/.zshrc
     link-dotfile "$dotfiles_dir/zprofile" ~/.zprofile
     link-dotfile "$dotfiles_dir/functions" ~/.functions
-    link-dotfile "$dotfiles_dir/zellij.kdl" ~/.config/zellij/config.kdl
-    link-dotfile "$dotfiles_dir/zellij-layouts" ~/.config/zellij/layouts
-    link-dotfile "$dotfiles_dir/zellij-plugins/zellij-tab-title.wasm" "$(zellij-plugin-dir)/zellij-tab-title.wasm"
+    link-dotfile "$dotfiles_dir/zellij/config.kdl" ~/.config/zellij/config.kdl
+    link-dotfile "$dotfiles_dir/zellij/layouts" ~/.config/zellij/layouts
+    link-dotfile "$dotfiles_dir/zellij/plugins/zellij-tab-title.wasm" "$(zellij-plugin-dir)/zellij-tab-title.wasm"
     seed-zellij-plugin-permissions
     link-dotfile "$dotfiles_dir/direnv.toml" ~/.config/direnv/direnv.toml
     link-dotfile "$dotfiles_dir/profile.d" ~/.profile.d
@@ -347,15 +347,22 @@ def holds($m; $b):
 # The settings every machine shares: claude/settings.json plus the status line
 # command, which names this checkout's absolute path.
 function claude-base-settings() {
-    jq --arg cmd "$DOTFILES_DIR/claude-statusline.sh primary" \
+    jq --arg cmd "$DOTFILES_DIR/claude/statusline.sh primary" \
         '. + {statusLine: {type: "command", command: $cmd}}' \
         "$DOTFILES_DIR/claude/settings.json"
 }
 
-# This machine's ~/.claude/settings.json as compact JSON: {} when the file is
-# missing or blank. Fails when the file is not valid JSON or not an object.
+# The one setting the repo manages in the secondary profile: its status line.
+function claude-secondary-base-settings() {
+    jq -n --arg cmd "$DOTFILES_DIR/claude/statusline.sh secondary" \
+        '{statusLine: {type: "command", command: $cmd}}'
+}
+
+# A Claude settings file (default ~/.claude/settings.json) as compact JSON: {}
+# when the file is missing or blank. Fails when the file is not valid JSON or
+# not an object.
 function claude-machine-settings() {
-    local file="$HOME/.claude/settings.json"
+    local file="${1:-$HOME/.claude/settings.json}"
     if [ ! -s "$file" ] || [ -z "$(tr -d '[:space:]' <"$file")" ]; then
         echo '{}'
         return 0
@@ -363,18 +370,53 @@ function claude-machine-settings() {
     jq -c 'if type == "object" then . else error("not an object") end' "$file" 2>/dev/null
 }
 
+# Merge base settings (JSON in $2) into the settings file $1; the base wins. A
+# file that would change is copied to <file>.backup-<timestamp $3> first, and one
+# that is not a JSON object is left as it is.
+function merge-claude-settings() {
+    local file="$1" base="$2" stamp="$3"
+    local machine merged current tmp
+
+    if ! machine=$(claude-machine-settings "$file"); then
+        echo "Error: $file is not a JSON object; it was left as it is." >&2
+        return 1
+    fi
+    merged=$(jq -n --argjson m "$machine" --argjson b "$base" "$CLAUDE_JQ_DEFS merge(\$m; \$b)") || return 1
+
+    current=$(printf '%s' "$machine" | jq .)
+    if [ "$(printf '%s' "$merged" | jq .)" != "$current" ]; then
+        if [ -e "$file" ]; then
+            cp -p "$file" "$file.backup-$stamp"
+            echo "  backed up $file to $file.backup-$stamp"
+        fi
+        tmp=$(mktemp "$file.XXXXXX") || return 1
+        if ! printf '%s' "$merged" | jq . >"$tmp"; then
+            rm -f "$tmp"
+            return 1
+        fi
+        mv "$tmp" "$file"
+        echo "  wrote $file"
+    fi
+}
+
+# True when the settings file $1 already holds every value of the base JSON $2.
+function claude-settings-hold() {
+    local machine
+    machine=$(claude-machine-settings "$1") || return 1
+    jq -n -e --argjson m "$machine" --argjson b "$2" "$CLAUDE_JQ_DEFS holds(\$m; \$b)" >/dev/null
+}
+
 # Merge the shared Claude Code settings into ~/.claude/settings.json and link
-# the global instructions to ~/.claude/CLAUDE.md. The repo's values win over the
-# machine's; only the primary profile is touched, since ~/.claude-secondary
-# keeps its own settings. A file that would change is copied to
-# <file>.backup-<timestamp> first, and a settings file that is not a JSON object
-# is left as it is.
+# the global instructions to ~/.claude/CLAUDE.md. The secondary profile keeps its
+# own settings, so only the status line is set there, and only when
+# ~/.claude-secondary/settings.json exists; functions/claude seeds that file on
+# first use.
 function install-claude-settings() {
     local claude_dir="$HOME/.claude"
-    local file="$claude_dir/settings.json"
+    local secondary_file="$HOME/.claude-secondary/settings.json"
     local instructions="$claude_dir/CLAUDE.md"
     local repo_instructions="$DOTFILES_DIR/claude/CLAUDE.global.md"
-    local stamp machine base merged current tmp
+    local stamp base
 
     if not-installed jq; then
         note-problem "install-claude-settings skipped: jq is not installed" \
@@ -385,27 +427,8 @@ function install-claude-settings() {
     mkdir -p "$claude_dir"
     stamp=$(date +%Y%m%d-%H%M%S)
 
-    if ! machine=$(claude-machine-settings); then
-        echo "Error: $file is not a JSON object; it was left as it is." >&2
-        return 1
-    fi
     base=$(claude-base-settings) || return 1
-    merged=$(jq -n --argjson m "$machine" --argjson b "$base" "$CLAUDE_JQ_DEFS merge(\$m; \$b)") || return 1
-
-    current=$(printf '%s' "$machine" | jq .)
-    if [ "$(printf '%s' "$merged" | jq .)" != "$current" ]; then
-        if [ -e "$file" ]; then
-            cp -p "$file" "$file.backup-$stamp"
-            echo "  backed up $file to $file.backup-$stamp"
-        fi
-        tmp=$(mktemp "$claude_dir/settings.json.XXXXXX") || return 1
-        if ! printf '%s' "$merged" | jq . >"$tmp"; then
-            rm -f "$tmp"
-            return 1
-        fi
-        mv "$tmp" "$file"
-        echo "  wrote $file"
-    fi
+    merge-claude-settings "$claude_dir/settings.json" "$base" "$stamp" || return 1
 
     if ! { [ -L "$instructions" ] && [ "$instructions" -ef "$repo_instructions" ]; }; then
         # link-dotfile removes the destination, so keep a differing file first.
@@ -415,18 +438,27 @@ function install-claude-settings() {
         fi
         link-dotfile "$repo_instructions" "$instructions"
     fi
+
+    if [ -f "$secondary_file" ]; then
+        base=$(claude-secondary-base-settings) || return 1
+        merge-claude-settings "$secondary_file" "$base" "$stamp" || return 1
+    fi
 }
 
 # Done-check for install-claude-settings: the instructions link resolves to the
-# repo file and the machine's settings already hold every shared value.
+# repo file, the machine's settings already hold every shared value, and the
+# secondary profile's settings, when present, hold its status line.
 function claude-settings-current() {
     local instructions="$HOME/.claude/CLAUDE.md"
-    local machine base
+    local secondary_file="$HOME/.claude-secondary/settings.json"
+    local base
     is-installed jq || return 1
     [ -L "$instructions" ] && [ "$instructions" -ef "$DOTFILES_DIR/claude/CLAUDE.global.md" ] || return 1
-    machine=$(claude-machine-settings) || return 1
     base=$(claude-base-settings) || return 1
-    jq -n -e --argjson m "$machine" --argjson b "$base" "$CLAUDE_JQ_DEFS holds(\$m; \$b)" >/dev/null
+    claude-settings-hold "$HOME/.claude/settings.json" "$base" || return 1
+    [ -f "$secondary_file" ] || return 0
+    base=$(claude-secondary-base-settings) || return 1
+    claude-settings-hold "$secondary_file" "$base"
 }
 
 # Step registry. A platform script registers its steps in run order with

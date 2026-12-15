@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the zellij-tab-title plugin and refresh the committed wasm artifact.
-# This is the only supported way to produce zellij-plugins/zellij-tab-title.wasm;
+# This is the only supported way to produce zellij/plugins/zellij-tab-title.wasm;
 # commit the rebuilt artifact together with the source change that caused it.
 set -euo pipefail
 

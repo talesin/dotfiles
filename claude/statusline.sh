@@ -19,7 +19,8 @@
 #
 # Wired in via settings.json "statusLine": { "type": "command", "command": ... }.
 # The primary profile's entry is written by install-claude-settings
-# (setup-common.sh); the secondary profile's is seeded by functions/claude.
+# (setup-common.sh); the secondary profile's is seeded by functions/claude and
+# kept current by install-claude-settings.
 #
 # Must always exit 0: Claude Code discards the status line output on a
 # non-zero exit and leaves the previous line on screen.

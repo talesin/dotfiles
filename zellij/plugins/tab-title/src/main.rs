@@ -1,6 +1,6 @@
 //! Zellij background plugin: keeps each tab's name equal to the title of the
 //! focused pane in that tab. Loaded from the `load_plugins` block in
-//! zellij.kdl, so it has no pane and never renders.
+//! zellij/config.kdl, so it has no pane and never renders.
 //!
 //! Titles arrive with `PaneUpdate`, which zellij 0.45.1 sends only on
 //! structural changes such as a focus change or a new pane, never when a pane

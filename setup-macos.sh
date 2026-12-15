@@ -200,7 +200,7 @@ function install-powerline() {
 }
 
 # Install "Zellij 💻.app": a launcher that opens the Zellij terminal on the "💻"
-# session (see zellij-launcher/launcher). It is copied rather than symlinked because
+# session (see zellij/launcher/launcher). It is copied rather than symlinked because
 # Spotlight and the Dock do not treat a symlinked bundle as an app.
 function install-zellij-launcher() {
 	local zellij_app="$HOME/Applications/Zellij.app"
@@ -216,8 +216,8 @@ function install-zellij-launcher() {
 	echo "Installing $launcher_app"
 	rm -rf "$launcher_app"
 	mkdir -p "$launcher_app/Contents/MacOS" "$launcher_app/Contents/Resources"
-	cp "$DIR/zellij-launcher/Info.plist" "$launcher_app/Contents/Info.plist"
-	cp "$DIR/zellij-launcher/launcher" "$launcher_app/Contents/MacOS/launcher"
+	cp "$DIR/zellij/launcher/Info.plist" "$launcher_app/Contents/Info.plist"
+	cp "$DIR/zellij/launcher/launcher" "$launcher_app/Contents/MacOS/launcher"
 	chmod +x "$launcher_app/Contents/MacOS/launcher"
 	cp "$zellij_app/Contents/Resources/zellij.icns" "$launcher_app/Contents/Resources/zellij.icns"
 }
@@ -235,8 +235,8 @@ function powerline-installed() { find "$HOME/Library/Fonts" -iname '*powerline*'
 function brew-zsh-in-use() { [ "$(login-shell)" = "/opt/homebrew/bin/zsh" ]; }
 function zellij-launcher-current() {
 	local launcher_app="$HOME/Applications/Zellij 💻.app"
-	cmp -s "$DIR/zellij-launcher/launcher" "$launcher_app/Contents/MacOS/launcher" &&
-		cmp -s "$DIR/zellij-launcher/Info.plist" "$launcher_app/Contents/Info.plist"
+	cmp -s "$DIR/zellij/launcher/launcher" "$launcher_app/Contents/MacOS/launcher" &&
+		cmp -s "$DIR/zellij/launcher/Info.plist" "$launcher_app/Contents/Info.plist"
 }
 
 add-step install-brew              "Homebrew"                                  brew-installed

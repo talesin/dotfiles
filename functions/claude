@@ -142,7 +142,7 @@ if [ "$profile" = secondary ]; then
   },
   "statusLine": {
     "type": "command",
-    "command": "~/.dotfiles/claude-statusline.sh secondary"
+    "command": "~/.dotfiles/claude/statusline.sh secondary"
   }
 }
 EOF

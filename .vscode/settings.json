@@ -1,5 +1,5 @@
 {
   "rust-analyzer.linkedProjects": [
-    "zellij-plugins/tab-title/Cargo.toml"
+    "zellij/plugins/tab-title/Cargo.toml"
   ]
 }
