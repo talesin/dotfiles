@@ -345,17 +345,20 @@ def holds($m; $b):
 '
 
 # The settings every machine shares: claude/settings.json plus the status line
-# command, which names this checkout's absolute path.
+# command and the agent-model mod, which name this checkout's absolute path.
 function claude-base-settings() {
     jq --arg cmd "$DOTFILES_DIR/claude/statusline.sh primary" \
-        '. + {statusLine: {type: "command", command: $cmd}}' \
+        --arg mod "$DOTFILES_DIR/claude/mods/agent-model" \
+        '. + {statusLine: {type: "command", command: $cmd}} | .env.CLAUDE_CODE_PLUGIN_DIRS = $mod' \
         "$DOTFILES_DIR/claude/settings.json"
 }
 
-# The one setting the repo manages in the secondary profile: its status line.
+# The settings the repo manages in the secondary profile: its status line and the
+# agent-model mod.
 function claude-secondary-base-settings() {
     jq -n --arg cmd "$DOTFILES_DIR/claude/statusline.sh secondary" \
-        '{statusLine: {type: "command", command: $cmd}}'
+        --arg mod "$DOTFILES_DIR/claude/mods/agent-model" \
+        '{statusLine: {type: "command", command: $cmd}, env: {CLAUDE_CODE_PLUGIN_DIRS: $mod}}'
 }
 
 # A Claude settings file (default ~/.claude/settings.json) as compact JSON: {}
@@ -408,9 +411,9 @@ function claude-settings-hold() {
 
 # Merge the shared Claude Code settings into ~/.claude/settings.json and link
 # the global instructions to ~/.claude/CLAUDE.md. The secondary profile keeps its
-# own settings, so only the status line is set there, and only when
-# ~/.claude-secondary/settings.json exists; functions/claude seeds that file on
-# first use.
+# own settings, so only the status line and the agent-model mod are set there, and
+# only when ~/.claude-secondary/settings.json exists; functions/claude seeds that
+# file on first use.
 function install-claude-settings() {
     local claude_dir="$HOME/.claude"
     local secondary_file="$HOME/.claude-secondary/settings.json"
@@ -447,7 +450,7 @@ function install-claude-settings() {
 
 # Done-check for install-claude-settings: the instructions link resolves to the
 # repo file, the machine's settings already hold every shared value, and the
-# secondary profile's settings, when present, hold its status line.
+# secondary profile's settings, when present, hold its status line and mod.
 function claude-settings-current() {
     local instructions="$HOME/.claude/CLAUDE.md"
     local secondary_file="$HOME/.claude-secondary/settings.json"

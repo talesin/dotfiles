@@ -132,12 +132,14 @@ if [ "$profile" = secondary ]; then
   fi
   # Seed a magenta "SECONDARY" status line so this profile is visually
   # distinct from the primary profile. NO_ZELLIJ keeps Claude-spawned shells out
-  # of the human's zellij session (see functions/zellij-autostart-wanted).
+  # of the human's zellij session (see functions/zellij-autostart-wanted), and
+  # CLAUDE_CODE_PLUGIN_DIRS loads the mod that shows each agent's model.
   # Never overwrites an existing settings.json.
   if [ ! -f "$config_dir/settings.json" ]; then
     cat > "$config_dir/settings.json" <<'EOF'
 {
   "env": {
+    "CLAUDE_CODE_PLUGIN_DIRS": "~/.dotfiles/claude/mods/agent-model",
     "NO_ZELLIJ": "1"
   },
   "statusLine": {

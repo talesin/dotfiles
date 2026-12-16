@@ -23,11 +23,13 @@ Step names are function names (`install-brew`, `apply-dotfiles`), the same names
 
 The `install-claude-settings` step applies the files in `claude/` to `~/.claude`:
 
-- `claude/settings.json` is merged into `~/.claude/settings.json`. Where both set a value, the repository's value wins. Lists such as `permissions.allow` keep the machine's entries and gain the repository's. Keys that only the machine has are kept. A `statusLine` entry running `claude/statusline.sh primary` is added.
+- `claude/settings.json` is merged into `~/.claude/settings.json`. Where both set a value, the repository's value wins. Lists such as `permissions.allow` keep the machine's entries and gain the repository's. Keys that only the machine has are kept. A `statusLine` entry running `claude/statusline.sh primary` is added, and `env.CLAUDE_CODE_PLUGIN_DIRS` is set to `claude/mods/agent-model`, replacing any value the machine had.
 - `claude/CLAUDE.global.md` is symlinked to `~/.claude/CLAUDE.md`, the instructions Claude Code loads in every project.
+
+`claude/mods/agent-model` is a Claude Code mod that puts the model in front of each row in the agent panel, for example `haiku 5.5`, in a color for each model family. A session loads it at startup. Run its tests with `claude plugin test claude/mods/agent-model`.
 
 A file the step would change is first copied to `<file>.backup-<timestamp>`. A settings file that is not a JSON object is left as it is and the step fails. The step needs `jq`.
 
-In the secondary profile the step sets only `statusLine`, and only when `~/.claude-secondary/settings.json` exists. The rest of that file is kept.
+In the secondary profile the step sets only `statusLine` and `env.CLAUDE_CODE_PLUGIN_DIRS`, and only when `~/.claude-secondary/settings.json` exists. The rest of that file is kept.
 
 These settings stay with the machine, so set them in `~/.claude/settings.json`: `model`, `permissions.additionalDirectories`, `extraKnownMarketplaces`, `enabledPlugins` and `autoMode`.

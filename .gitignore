@@ -8,3 +8,5 @@ Brewfile.lock.json
 .vscode/*
 !.vscode/settings.json
 zellij/plugins/*/target/
+claude/mods/*/.claude-plugin/types/
+claude/mods/*/tsconfig.json
