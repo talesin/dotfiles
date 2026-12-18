@@ -344,21 +344,27 @@ def holds($m; $b):
     else $m == $b end;
 '
 
+# The Claude Code mods the repo loads, as the colon-separated absolute paths
+# CLAUDE_CODE_PLUGIN_DIRS takes.
+function claude-mod-paths() {
+    printf '%s:%s\n' "$DOTFILES_DIR/claude/mods/agent-model" "$DOTFILES_DIR/claude/mods/model-router"
+}
+
 # The settings every machine shares: claude/settings.json plus the status line
-# command and the agent-model mod, which name this checkout's absolute path.
+# command and the mods, which name this checkout's absolute path.
 function claude-base-settings() {
     jq --arg cmd "$DOTFILES_DIR/claude/statusline.sh primary" \
-        --arg mod "$DOTFILES_DIR/claude/mods/agent-model" \
-        '. + {statusLine: {type: "command", command: $cmd}} | .env.CLAUDE_CODE_PLUGIN_DIRS = $mod' \
+        --arg mods "$(claude-mod-paths)" \
+        '. + {statusLine: {type: "command", command: $cmd}} | .env.CLAUDE_CODE_PLUGIN_DIRS = $mods' \
         "$DOTFILES_DIR/claude/settings.json"
 }
 
 # The settings the repo manages in the secondary profile: its status line and the
-# agent-model mod.
+# mods.
 function claude-secondary-base-settings() {
     jq -n --arg cmd "$DOTFILES_DIR/claude/statusline.sh secondary" \
-        --arg mod "$DOTFILES_DIR/claude/mods/agent-model" \
-        '{statusLine: {type: "command", command: $cmd}, env: {CLAUDE_CODE_PLUGIN_DIRS: $mod}}'
+        --arg mods "$(claude-mod-paths)" \
+        '{statusLine: {type: "command", command: $cmd}, env: {CLAUDE_CODE_PLUGIN_DIRS: $mods}}'
 }
 
 # A Claude settings file (default ~/.claude/settings.json) as compact JSON: {}
@@ -411,7 +417,7 @@ function claude-settings-hold() {
 
 # Merge the shared Claude Code settings into ~/.claude/settings.json and link
 # the global instructions to ~/.claude/CLAUDE.md. The secondary profile keeps its
-# own settings, so only the status line and the agent-model mod are set there, and
+# own settings, so only the status line and the mods are set there, and
 # only when ~/.claude-secondary/settings.json exists; functions/claude seeds that
 # file on first use.
 function install-claude-settings() {

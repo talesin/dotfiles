@@ -10,6 +10,7 @@
 # ~/.config/claude-profiles holds one entry per line, blank lines and # lines ignored:
 #   default <primary|secondary>
 #   <primary|secondary> <absolute path>     (the path is the rest of the line)
+#   <fableplan|no-fableplan> <absolute path>
 #
 # claude --primary --save / claude --secondary --save records $PWD against that
 # profile in the file (creating it with "default primary" when absent, replacing an
@@ -18,9 +19,19 @@
 # Primary runs the CLI with CLAUDE_CONFIG_DIR untouched, so Claude's own default
 # (~/.claude) applies. Secondary points CLAUDE_CONFIG_DIR at ~/.claude-secondary,
 # which shares history + plans with the primary profile.
+#
+# claude --fableplan starts a session that plans on Fable and executes on Sonnet: it
+# adds --model sonnet ahead of the other arguments, so a later --model replaces it,
+# and sets CLAUDE_MODEL_ROUTER=session for this run, which turns on the model-router
+# mod with the session's own model for execution. It combines with the profile flags.
+# --no-fableplan is the opposite. Without either flag, the fableplan or no-fableplan
+# entry with the longest path equal to or above $PWD decides, whatever the profile.
+# With --save, either flag records $PWD the way the profile flags do, and one command
+# can save both a profile and a fableplan choice.
 local -a args
 local a line key value entry tmp
-local explicit="" save=0 has_primary=0 has_secondary=0
+local explicit="" save=0 fableplan="" best_fableplan="" best_fableplan_len=-1 has_primary=0 has_secondary=0
+local has_fableplan=0 has_no_fableplan=0
 local profile="" default_profile="" best_profile="" best_len=-1 lineno=0 existed=0
 local config="$HOME/.config/claude-profiles"
 local config_dir="$HOME/.claude-secondary"
@@ -30,6 +41,8 @@ for a in "$@"; do
     --primary) has_primary=1 ;;
     --secondary) has_secondary=1 ;;
     --save) save=1 ;;
+    --fableplan) has_fableplan=1 ;;
+    --no-fableplan) has_no_fableplan=1 ;;
     *) args+=("$a") ;;
   esac
 done
@@ -38,6 +51,15 @@ if [ "$has_primary" = 1 ] && [ "$has_secondary" = 1 ]; then
   echo "claude: --primary and --secondary cannot be combined" >&2
   return 2
 fi
+if [ "$has_fableplan" = 1 ] && [ "$has_no_fableplan" = 1 ]; then
+  echo "claude: --fableplan and --no-fableplan cannot be combined" >&2
+  return 2
+fi
+if [ "$has_fableplan" = 1 ]; then
+  fableplan=fableplan
+elif [ "$has_no_fableplan" = 1 ]; then
+  fableplan=no-fableplan
+fi
 if [ "$has_primary" = 1 ]; then
   explicit=primary
 elif [ "$has_secondary" = 1 ]; then
@@ -45,8 +67,8 @@ elif [ "$has_secondary" = 1 ]; then
 fi
 
 if [ "$save" = 1 ]; then
-  if [ -z "$explicit" ]; then
-    echo "claude: --save needs --primary or --secondary" >&2
+  if [ -z "$explicit$fableplan" ]; then
+    echo "claude: --save needs --primary, --secondary, --fableplan or --no-fableplan" >&2
     return 2
   fi
   mkdir -p "$(dirname "$config")" || return 1
@@ -56,28 +78,30 @@ if [ "$save" = 1 ]; then
     if [ "$existed" = 1 ]; then
       while IFS= read -r line || [ -n "$line" ]; do
         key=${line%% *}
-        if [ "$key" = primary ] || [ "$key" = secondary ]; then
-          value=${line#* }
-          entry=${value%/}
-          if [ "$entry" = "${PWD%/}" ]; then
-            continue
-          fi
+        value=${line#* }
+        entry=${value%/}
+        if [ "$key" != "$line" ] && [ "$entry" = "${PWD%/}" ]; then
+          # Only the kind of entry being saved is replaced.
+          case "$key" in
+            primary|secondary) [ -n "$explicit" ] && continue ;;
+            fableplan|no-fableplan) [ -n "$fableplan" ] && continue ;;
+          esac
         fi
         printf '%s\n' "$line"
       done < "$config"
     else
       printf '%s\n' "default primary"
     fi
-    printf '%s %s\n' "$explicit" "$PWD"
+    if [ -n "$explicit" ]; then printf '%s %s\n' "$explicit" "$PWD"; fi
+    if [ -n "$fableplan" ]; then printf '%s %s\n' "$fableplan" "$PWD"; fi
   } > "$tmp" || { rm -f "$tmp"; return 1; }
   mv "$tmp" "$config" || { rm -f "$tmp"; return 1; }
-  echo "claude: $PWD -> $explicit (~/.config/claude-profiles)"
+  echo "claude: $PWD -> $explicit${explicit:+${fableplan:+, }}$fableplan (~/.config/claude-profiles)"
   return 0
 fi
 
-if [ -n "$explicit" ]; then
-  profile=$explicit
-elif [ -r "$config" ]; then
+# The file is skipped only when the command line settles both choices.
+if [ -r "$config" ] && { [ -z "$explicit" ] || [ -z "$fableplan" ]; }; then
   while IFS= read -r line || [ -n "$line" ]; do
     lineno=$((lineno + 1))
     case "$line" in
@@ -97,7 +121,7 @@ elif [ -r "$config" ]; then
         fi
         default_profile=$value
         ;;
-      primary|secondary)
+      primary|secondary|fableplan|no-fableplan)
         if [ -z "$value" ]; then
           echo "claude: $config line $lineno: missing path" >&2
           return 2
@@ -105,10 +129,20 @@ elif [ -r "$config" ]; then
         entry=${value%/}
         case "$PWD/" in
           "$entry"/*)
-            if [ "${#entry}" -gt "$best_len" ]; then
-              best_len=${#entry}
-              best_profile=$key
-            fi
+            case "$key" in
+              primary|secondary)
+                if [ "${#entry}" -gt "$best_len" ]; then
+                  best_len=${#entry}
+                  best_profile=$key
+                fi
+                ;;
+              *)
+                if [ "${#entry}" -gt "$best_fableplan_len" ]; then
+                  best_fableplan_len=${#entry}
+                  best_fableplan=$key
+                fi
+                ;;
+            esac
             ;;
         esac
         ;;
@@ -118,9 +152,21 @@ elif [ -r "$config" ]; then
         ;;
     esac
   done < "$config"
-  profile=${best_profile:-${default_profile:-primary}}
-else
-  profile=primary
+fi
+profile=${explicit:-${best_profile:-${default_profile:-primary}}}
+fableplan=${fableplan:-$best_fableplan}
+
+# A subcommand starts no session to route, and some (stop, attach, logs) are only
+# recognized as the first argument: behind --model they would be sent as a prompt.
+case "${args[@]:0:1}" in
+  accept-program|agents|attach|auth|auto-mode|doctor|gateway|import|install|kill|logs|mcp|\
+  plugin|plugins|purge|remote-control|respawn|rm|setup-token|stop|ultrareview|update|upgrade)
+    fableplan="" ;;
+esac
+
+if [ "$fableplan" = fableplan ]; then
+  local -x CLAUDE_MODEL_ROUTER=session
+  args=(--model sonnet "${args[@]}")
 fi
 
 if [ "$profile" = secondary ]; then
@@ -133,13 +179,14 @@ if [ "$profile" = secondary ]; then
   # Seed a magenta "SECONDARY" status line so this profile is visually
   # distinct from the primary profile. NO_ZELLIJ keeps Claude-spawned shells out
   # of the human's zellij session (see functions/zellij-autostart-wanted), and
-  # CLAUDE_CODE_PLUGIN_DIRS loads the mod that shows each agent's model.
+  # CLAUDE_CODE_PLUGIN_DIRS loads the mods: agent-model shows each agent's model and
+  # model-router sends planning and execution requests to different models.
   # Never overwrites an existing settings.json.
   if [ ! -f "$config_dir/settings.json" ]; then
     cat > "$config_dir/settings.json" <<'EOF'
 {
   "env": {
-    "CLAUDE_CODE_PLUGIN_DIRS": "~/.dotfiles/claude/mods/agent-model",
+    "CLAUDE_CODE_PLUGIN_DIRS": "~/.dotfiles/claude/mods/agent-model:~/.dotfiles/claude/mods/model-router",
     "NO_ZELLIJ": "1"
   },
   "statusLine": {

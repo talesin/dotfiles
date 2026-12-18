@@ -61,5 +61,8 @@
   "tui": "fullscreen",
   "skipWorkflowUsageWarning": true,
   "editorMode": "vim",
-  "teammateMode": "in-process"
+  "teammateMode": "in-process",
+  "enabledPlugins": {
+    "cc-plugin-plan@builtin": false
+  }
 }
