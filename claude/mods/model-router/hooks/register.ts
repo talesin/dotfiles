@@ -2,15 +2,19 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 
 import type { RouterState } from '../types'
 import {
+  ARGUMENT_HINT,
   describeState,
   initialState,
+  isPhaseName,
   parseRoute,
   parseState,
   resolve,
   route,
   sameModel,
   statusText,
+  transition,
 } from './route'
+import type { Signal } from './route'
 
 const ref = { plugin: 'model-router', key: 'state' } as const
 
@@ -43,27 +47,28 @@ const commit = async (
   show($, next, options)
 }
 
-const recordMode = async (
-  $: EngineInterface,
-  mode: string | undefined,
-  agentId: string | undefined,
-  options: PluginOptions,
-) => {
-  if (agentId !== undefined || !mode) return
+// a missing source counts as typed; notifications and wakeups are not
+const isTyped = (source: string | undefined) =>
+  source === undefined || source === 'user' || source === 'sdk'
+
+const advance = async ($: EngineInterface, options: PluginOptions, signal: Signal) => {
   const state = await current($)
-  if (state && state.mode !== mode) await commit($, { ...state, mode }, options)
+  if (!state) return
+  const phase = transition(state.phase, signal)
+  if (phase !== state.phase) await commit($, { ...state, phase }, options)
 }
 
 export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'route',
-      description: 'Send planning and execution requests to different models',
-      argumentHint: '[on | off | plan <model> [effort] | exec <model> [effort]]',
+      description: 'Send planning, plan-execution and other requests to different models',
+      argumentHint: ARGUMENT_HINT,
       immediate: true,
     })
 
     const saved = parseState((await $.state.get(ref)).value)
+    // "on": configured models; any other value is the exec model
     const fromEnv = (await $.env.get('CLAUDE_MODEL_ROUTER'))?.trim()
     // Claude processes this session starts inherit the variable and would be
     // routed too, whatever the saved state says.
@@ -72,6 +77,8 @@ export const register: Register = (on, options) => {
     if (saved) {
       live = saved
       show($, saved, options)
+    } else if (fromEnv?.toLowerCase() === 'on') {
+      await commit($, { ...initialState(), enabled: true }, options, true)
     } else if (fromEnv) {
       await commit($, { ...initialState(), enabled: true, exec: { model: fromEnv } }, options, true)
     } else {
@@ -80,26 +87,38 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // /clear and the plan-approval option that clears context wipe $.state
-  // without firing session.start, and the first request after the latter has no
-  // prompt event to say the mode changed, so a clear also resets the mode.
-  // Startup fires before session.start, when there is nothing to keep yet.
+  // a clear in plan mode is assumed to be the plan approval, so exec
   on('classic.SessionStart', async ($, e, next) => {
+    // startup fires before session.start, with nothing to keep
     if (e.source !== 'startup' && live) {
-      await commit($, e.source === 'clear' ? { ...live, mode: 'default' } : live, options, true)
+      const phase = e.source === 'clear' ? transition(live.phase, { kind: 'clear' }) : live.phase
+      // forced: a clear wiped $.state
+      await commit($, { ...live, phase }, options, true)
     }
     return next(e)
   }).catch(($, e, next) => next(e))
 
+  // a typed prompt ends exec
   on('classic.UserPromptSubmit', async ($, e, next) => {
-    await recordMode($, e.permission_mode, e.agent_id, options)
+    if (e.agent_id === undefined) {
+      await advance($, options, {
+        kind: 'prompt',
+        typed: isTyped(e.source),
+        mode: e.permission_mode || undefined,
+      })
+    }
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  // Carries the mode a plan approval, EnterPlanMode or Shift+Tab changed before
-  // the next request is built.
+  // carries mode changes before the next request, and the ExitPlanMode that marks approval
   on('classic.PostToolBatch', async ($, e, next) => {
-    await recordMode($, e.permission_mode, e.agent_id, options)
+    if (e.agent_id === undefined) {
+      await advance($, options, {
+        kind: 'batch',
+        approvedPlan: e.tool_calls.some(call => call.tool_name === 'ExitPlanMode'),
+        mode: e.permission_mode || undefined,
+      })
+    }
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -134,7 +153,7 @@ export const register: Register = (on, options) => {
     const phases = resolve(parsed.state, options)
     const lines = [describeState(parsed.state, phases)]
 
-    if ((parsed.action === 'plan' || parsed.action === 'exec') && !parsed.state.enabled) {
+    if (isPhaseName(parsed.action) && !parsed.state.enabled) {
       lines.push('Routing is off. /route on starts it.')
     }
     if (parsed.action === 'on') {

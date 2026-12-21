@@ -20,10 +20,11 @@
 # (~/.claude) applies. Secondary points CLAUDE_CONFIG_DIR at ~/.claude-secondary,
 # which shares history + plans with the primary profile.
 #
-# claude --fableplan starts a session that plans on Fable and executes on Sonnet: it
-# adds --model sonnet ahead of the other arguments, so a later --model replaces it,
-# and sets CLAUDE_MODEL_ROUTER=session for this run, which turns on the model-router
-# mod with the session's own model for execution. It combines with the profile flags.
+# claude --fableplan starts a session that plans on Fable, executes an approved plan
+# on Sonnet and runs everything else on Opus: it adds --model opus ahead of the other
+# arguments, so a later --model replaces it, and sets CLAUDE_MODEL_ROUTER=on for this
+# run, which turns on the model-router mod with the session's own model for the base
+# phase. It combines with the profile flags.
 # --no-fableplan is the opposite. Without either flag, the fableplan or no-fableplan
 # entry with the longest path equal to or above $PWD decides, whatever the profile.
 # With --save, either flag records $PWD the way the profile flags do, and one command
@@ -165,8 +166,8 @@ case "${args[@]:0:1}" in
 esac
 
 if [ "$fableplan" = fableplan ]; then
-  local -x CLAUDE_MODEL_ROUTER=session
-  args=(--model sonnet "${args[@]}")
+  local -x CLAUDE_MODEL_ROUTER=on
+  args=(--model opus "${args[@]}")
 fi
 
 if [ "$profile" = secondary ]; then

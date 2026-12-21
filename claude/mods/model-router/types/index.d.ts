@@ -7,12 +7,16 @@ export type EffortSetting = 'session' | Effort
 // plugin's options.
 export type Phase = { model?: string; effort?: EffortSetting }
 
+// plan: plan mode is on. exec: an approved plan is being carried out, until the
+// next typed prompt. base: everything else.
+export type PhaseName = 'plan' | 'exec' | 'base'
+
 export type RouterState = {
   enabled: boolean
+  phase: PhaseName
   plan: Phase
   exec: Phase
-  // The permission mode last seen on the main thread; "plan" selects the plan phase.
-  mode: string
+  base: Phase
 }
 
 declare module 'claude-code' {

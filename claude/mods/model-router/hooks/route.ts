@@ -1,13 +1,29 @@
-import type { Effort, EffortSetting, Phase, RouterState } from '../types'
+import type { Effort, EffortSetting, Phase, PhaseName, RouterState } from '../types'
 
 export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
 const EFFORT_SETTINGS: readonly EffortSetting[] = ['session', ...EFFORTS]
 
-export const initialState = (): RouterState => ({ enabled: false, plan: {}, exec: {}, mode: 'default' })
+// Every phase, in the order /route lists them.
+export const PHASE_NAMES = ['plan', 'exec', 'base'] as const satisfies readonly PhaseName[]
+
+// Fails to compile when PHASE_NAMES misses a PhaseName.
+type AllListed = PhaseName extends (typeof PHASE_NAMES)[number] ? true : never
+const phasesListed: AllListed = true
+void phasesListed
+
+export const isPhaseName = (value: unknown): value is PhaseName => PHASE_NAMES.some(n => n === value)
+
+export const initialState = (): RouterState => ({
+  enabled: false,
+  phase: 'base',
+  plan: {},
+  exec: {},
+  base: {},
+})
 
 // A phase with every part decided: the session's override, else the option.
 export type Resolved = { model: string; effort: EffortSetting }
-export type Phases = { plan: Resolved; exec: Resolved }
+export type Phases = Record<PhaseName, Resolved>
 
 type Options = Readonly<Record<string, unknown>>
 
@@ -21,19 +37,36 @@ const effortOf = (value: unknown, fallback: EffortSetting): EffortSetting => {
   return EFFORT_SETTINGS.find(e => e === s) ?? fallback
 }
 
-// A blank model means "session", as an unset effort does.
-export const resolve = (state: RouterState, options: Options): Phases => ({
-  plan: {
-    model: text(state.plan.model ?? options['planModel'], 'session'),
-    effort: state.plan.effort ?? effortOf(options['planEffort'], 'session'),
-  },
-  exec: {
-    model: text(state.exec.model ?? options['execModel'], 'session'),
-    effort: state.exec.effort ?? effortOf(options['execEffort'], 'session'),
-  },
+// blank model = "session"; options are <phase>Model and <phase>Effort
+const resolvePhase = (name: PhaseName, override: Phase, options: Options): Resolved => ({
+  model: text(override.model ?? options[`${name}Model`], 'session'),
+  effort: override.effort ?? effortOf(options[`${name}Effort`], 'session'),
 })
 
-export const phaseOf = (state: RouterState): 'plan' | 'exec' => (state.mode === 'plan' ? 'plan' : 'exec')
+export const resolve = (state: RouterState, options: Options): Phases => ({
+  plan: resolvePhase('plan', state.plan, options),
+  exec: resolvePhase('exec', state.exec, options),
+  base: resolvePhase('base', state.base, options),
+})
+
+export type Signal =
+  | { kind: 'prompt'; typed: boolean; mode?: string }
+  | { kind: 'batch'; approvedPlan: boolean; mode?: string }
+  | { kind: 'clear' }
+
+export const transition = (phase: PhaseName, signal: Signal): PhaseName => {
+  // a clear leaves plan mode, which is how an approval that clears context looks
+  if (signal.kind === 'clear') return phase === 'base' ? 'base' : 'exec'
+
+  const planning = signal.mode === undefined ? phase === 'plan' : signal.mode === 'plan'
+  if (planning) return 'plan'
+
+  // a prompt nobody typed (notification, wakeup) ends nothing
+  if (signal.kind === 'prompt') return signal.typed || phase === 'plan' ? 'base' : phase
+  // ExitPlanMode outside plan mode starts nothing
+  if (phase === 'plan') return signal.approvedPlan ? 'exec' : 'base'
+  return phase
+}
 
 export type Request = { model: string; effort?: string | number; agentId?: string }
 export type Routed = { model: string; effort?: string | number }
@@ -50,20 +83,22 @@ export const route = (
   const unchanged = { model: request.model, effort: request.effort }
   if (!state.enabled || request.agentId !== undefined) return unchanged
 
-  const target = phases[phaseOf(state)]
+  const target = phases[state.phase]
   const model = target.model === 'session' ? request.model : target.model
   if (failed.has(model)) return unchanged
 
   return { model, effort: target.effort === 'session' ? request.effort : target.effort }
 }
 
-export type Action = 'show' | 'on' | 'off' | 'plan' | 'exec'
+export type Action = 'show' | 'on' | 'off' | PhaseName
 export type Parsed =
   | { ok: true; action: Action; state: RouterState }
   | { ok: false; message: string }
 
+export const ARGUMENT_HINT = `[on | off | ${PHASE_NAMES.map(n => `${n} <model> [effort]`).join(' | ')}]`
+
 export const USAGE = [
-  'Usage: /route [on | off | plan <model> [effort] | exec <model> [effort]]',
+  `Usage: /route ${ARGUMENT_HINT}`,
   `Effort: ${EFFORT_SETTINGS.join(', ')}. "session" leaves the model or effort as Claude Code chose it.`,
 ].join('\n')
 
@@ -79,7 +114,7 @@ export const parseRoute = (args: string, state: RouterState): Parsed => {
     if (words.length > 1) return fail(`"${keyword}" takes no arguments.`)
     return { ok: true, action: keyword, state: { ...state, enabled: keyword === 'on' } }
   }
-  if (keyword !== 'plan' && keyword !== 'exec') return fail(`Unknown word "${first}".`)
+  if (!isPhaseName(keyword)) return fail(`Unknown word "${first}".`)
 
   if (model === undefined) return fail(`"${keyword}" needs a model.`)
   if (extra.length > 0) return fail(`Extra words after the effort: ${extra.join(' ')}.`)
@@ -102,17 +137,16 @@ export const shortModel = (model: string): string => /^claude-([a-z]+)-\d/.exec(
 
 export const statusText = (state: RouterState, phases: Phases): string | undefined => {
   if (!state.enabled) return undefined
-  const phase = phaseOf(state)
-  return `route: ${phase} · ${shortModel(phases[phase].model)}`
+  return `route: ${state.phase} · ${shortModel(phases[state.phase].model)}`
 }
 
 export const describeState = (state: RouterState, phases: Phases): string => {
-  const line = (name: string, p: Resolved) => `${name}: ${p.model}, effort ${p.effort}`
+  const line = (name: PhaseName) =>
+    `${name.charAt(0).toUpperCase()}${name.slice(1)}: ${phases[name].model}, effort ${phases[name].effort}`
   return [
     `Routing is ${state.enabled ? 'on' : 'off'}.`,
-    line('Plan', phases.plan),
-    line('Exec', phases.exec),
-    `Current phase: ${phaseOf(state)}.`,
+    ...PHASE_NAMES.map(line),
+    `Current phase: ${state.phase}.`,
   ].join('\n')
 }
 
@@ -136,11 +170,24 @@ const isPhase = (v: unknown): v is Phase => {
   )
 }
 
+// older state saved mode and executing instead of phase; plan wins, as it did there
+const savedPhase = (s: Record<string, unknown>): PhaseName | undefined => {
+  if (s['phase'] !== undefined) return isPhaseName(s['phase']) ? s['phase'] : undefined
+  if (typeof s['mode'] !== 'string') return undefined
+  const executing = s['executing'] ?? false
+  if (typeof executing !== 'boolean') return undefined
+  return s['mode'] === 'plan' ? 'plan' : executing ? 'exec' : 'base'
+}
+
 // A value read back from $.state; anything of another shape is declined.
 export const parseState = (value: unknown): RouterState | undefined => {
   if (typeof value !== 'object' || value === null) return undefined
   const s = value as Record<string, unknown>
-  if (typeof s['enabled'] !== 'boolean' || typeof s['mode'] !== 'string') return undefined
+  const phase = savedPhase(s)
+  if (typeof s['enabled'] !== 'boolean' || phase === undefined) return undefined
   if (!isPhase(s['plan']) || !isPhase(s['exec'])) return undefined
-  return { enabled: s['enabled'], plan: s['plan'], exec: s['exec'], mode: s['mode'] }
+  // State saved before the base phase existed has no `base`.
+  const base = s['base'] ?? {}
+  if (!isPhase(base)) return undefined
+  return { enabled: s['enabled'], phase, plan: s['plan'], exec: s['exec'], base }
 }
