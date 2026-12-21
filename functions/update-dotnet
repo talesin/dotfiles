@@ -5,5 +5,9 @@ if [ ! -f "$installer" ]; then
   mkdir -p "$HOME/.local/bin"
   curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$installer" && chmod +x "$installer"
 fi
-echo "Updating .NET SDK (LTS)..."
-"$installer" --channel LTS --install-dir "$HOME/.dotnet"
+# LTS and STS are separate channels: the newest release is in only one of them.
+local channel
+for channel in LTS STS; do
+  echo "Updating .NET SDK ($channel)..."
+  "$installer" --channel "$channel" --install-dir "$HOME/.dotnet"
+done

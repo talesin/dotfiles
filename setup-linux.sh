@@ -344,13 +344,18 @@ function install-fonts() {
 
 
 function install-dotnet() {
-	echo "Installing .NET SDK (LTS)..."
 	local installer="$HOME/.local/bin/dotnet-install.sh"
 	if [ ! -f "$installer" ]; then
 		mkdir -p "$HOME/.local/bin"
 		curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$installer" && chmod +x "$installer"
 	fi
-	"$installer" --channel LTS --install-dir "$HOME/.dotnet"
+	# LTS and STS are separate channels: the newest release is in only one of them.
+	local channel status=0
+	for channel in LTS STS; do
+		echo "Installing .NET SDK ($channel)..."
+		"$installer" --channel "$channel" --install-dir "$HOME/.dotnet" || status=1
+	done
+	return $status
 }
 
 
@@ -366,7 +371,7 @@ add-step install-packages   "System packages (apt/dnf/yum)"
 add-step install-fonts      "FiraCode and Powerline fonts"        fonts-installed
 add-step install-zellij     "zellij"                              zellij-installed
 add-step install-powershell "PowerShell"                          powershell-installed
-add-step install-dotnet     ".NET SDK (LTS)"                      dotnet-installed
+add-step install-dotnet     ".NET SDK (LTS and STS)"              dotnet-installed
 if is-wsl; then
 	add-step install-wsl-tools "WSL interop tools and .wslconfig"
 fi
