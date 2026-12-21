@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { PhaseName } from '../types'
-import { PHASE_NAMES, isTypedOrigin, transition } from './route'
+import { PHASE_NAMES, initialState, isTypedOrigin, resolve, transition, withRoute } from './route'
 import type { Signal } from './route'
 
 type Row = [phase: PhaseName, signal: Signal, expected: PhaseName]
@@ -74,5 +74,26 @@ const origins: [origin: Parameters<typeof isTypedOrigin>[0], typed: boolean][] =
 for (const [origin, typed] of origins) {
   test(`a prompt from ${origin ? JSON.stringify(origin) : 'no origin'} ${typed ? 'is' : 'is not'} typed`, () => {
     expect(isTypedOrigin(origin)).toBe(typed)
+  })
+}
+
+const SESSION = 'claude-opus-5-5[1m]'
+const TEXT = 'PRIMARY ~/x  Opus 5.5'
+
+const lines: [name: string, exec: string, enabled: boolean, text: string | null, expected: string | null][] = [
+  ['another model', 'sonnet', true, TEXT, `${TEXT} → sonnet · exec`],
+  ['another model by id', 'claude-haiku-5-5', true, TEXT, `${TEXT} → haiku · exec`],
+  ['a "session" target', 'session', true, TEXT, `${TEXT} · exec`],
+  ["the session's model", 'opus', true, TEXT, `${TEXT} · exec`],
+  ['routing off', 'sonnet', false, TEXT, TEXT],
+  ['routing off and no text', 'sonnet', false, null, null],
+  ['no text', 'sonnet', true, null, 'route: exec · sonnet'],
+  ['two lines', 'sonnet', true, `${TEXT}\ncontext 10%`, `${TEXT} → sonnet · exec\ncontext 10%`],
+]
+
+for (const [name, model, enabled, text, expected] of lines) {
+  test(`the status line with ${name}`, () => {
+    const state = { ...initialState(), enabled, phase: 'exec' as const, exec: { model } }
+    expect(withRoute(text, state, resolve(state, {}), SESSION)).toBe(expected)
   })
 }

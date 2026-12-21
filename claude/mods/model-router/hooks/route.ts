@@ -145,6 +145,22 @@ export const statusText = (state: RouterState, phases: Phases): string | undefin
   return `route: ${state.phase} · ${shortModel(phases[state.phase].model)}`
 }
 
+// Line 1 of the status line with the route after the session model it names; the
+// route alone when there is no status line text.
+export const withRoute = (
+  text: string | null,
+  state: RouterState,
+  phases: Phases,
+  sessionModel: string,
+): string | null => {
+  if (!state.enabled) return text
+  if (text === null) return statusText(state, phases) ?? null
+  const [first = '', ...rest] = text.split('\n')
+  const { model } = phases[state.phase]
+  const target = sameModel(model, sessionModel) ? '' : ` → ${shortModel(model)}`
+  return [`${first}${target} · ${state.phase}`, ...rest].join('\n')
+}
+
 export const describeState = (state: RouterState, phases: Phases): string => {
   const line = (name: PhaseName) =>
     `${name.charAt(0).toUpperCase()}${name.slice(1)}: ${phases[name].model}, effort ${phases[name].effort}`

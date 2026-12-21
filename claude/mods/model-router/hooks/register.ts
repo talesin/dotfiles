@@ -14,6 +14,7 @@ import {
   sameModel,
   statusText,
   transition,
+  withRoute,
 } from './route'
 import type { Signal } from './route'
 
@@ -32,8 +33,14 @@ let failed = new Set<string>()
 // which way it went: still plan is a refusal, anything else an approval.
 let exitCalled = false
 
+// The terminal has asked for its status line, so the route goes there and not on
+// a pinned line of its own.
+let inline = false
+// the model Claude Code picked, before routing
+let sessionModel: string | undefined
+
 const show = ($: EngineInterface, state: RouterState, options: PluginOptions) =>
-  $.ui.status(statusText(state, resolve(state, options)))
+  inline ? $.ui.invalidate('ui.render') : $.ui.status(statusText(state, resolve(state, options)))
 
 const current = async ($: EngineInterface) => {
   live ??= parseState((await $.state.get(ref)).value)
@@ -83,6 +90,7 @@ export const register: Register = (on, options) => {
     // Claude processes this session starts inherit the variable and would be
     // routed too, whatever the saved state says.
     await $.env.set('CLAUDE_MODEL_ROUTER', undefined)
+    sessionModel = await $.session.model()
 
     if (saved) {
       live = saved
@@ -123,9 +131,25 @@ export const register: Register = (on, options) => {
     return result
   })
 
+  // raised on the terminal only, so other surfaces keep the pinned line
+  on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
+    const state = await current($)
+    if (!state) return next(e)
+    if (!inline) {
+      inline = true
+      $.ui.status(undefined)
+    }
+    sessionModel ??= await $.session.model()
+    const text = withRoute(e.props.text, state, resolve(state, options), sessionModel)
+    return next({ ...e, props: { ...e.props, text } })
+  })
+
   on('turn.step', async function* ($, e, next) {
-    // a mode change is also caught here, in case its event was missed
-    if (e.agentId === undefined) await syncMode($, options)
+    if (e.agentId === undefined) {
+      sessionModel = e.model
+      // a mode change is also caught here, in case its event was missed
+      await syncMode($, options)
+    }
 
     const state = await current($)
     if (!state?.enabled || e.agentId !== undefined) return yield* next(e)

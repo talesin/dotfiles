@@ -1,4 +1,4 @@
-import type { On, PromptOrigin } from 'claude-code'
+import type { On, PromptOrigin, RenderElement } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
@@ -15,6 +15,7 @@ const boot = async (
 ) => {
   const sent: Seen[] = []
   const statuses: (string | undefined)[] = []
+  const lines: (string | null)[] = []
   const envSets: { name: string; value?: string }[] = []
   // what the engine reports as the permission mode
   let engineMode: unknown = opts.mode ?? MODE.normal
@@ -31,6 +32,12 @@ const boot = async (
   on('ui.status', (_, e) => {
     statuses.push(e.text)
     return { value: undefined }
+  })
+  // the status line text that reaches the engine
+  on('ui.render', { component: 'StatusLine' }, ($, e) => {
+    lines.push(e.props.text)
+    const { Text } = $.ui.resolve(e)
+    return h(Text, {}, e.props.text ?? '') as RenderElement
   })
   on('state.get', { plugin: 'engine', key: 'mode' }, () => ({
     value: { value: engineMode as string, version: 1 },
@@ -105,7 +112,15 @@ const boot = async (
 
   const newSession = (id?: string) => $.session.load(id ? { id } : {})
 
-  return { sent, statuses, envSets, step, route, mode, exitPlan, approve, prompt, newSession }
+  const render = (text: string | null) =>
+    $.ui.mount({
+      plugin: 'model-router',
+      surface: 'terminal',
+      component: 'StatusLine',
+      props: { text, isManaged: false, isWorking: false, maxRows: 5, columns: 80 },
+    })
+
+  return { sent, statuses, lines, render, envSets, step, route, mode, exitPlan, approve, prompt, newSession }
 }
 
 test('routing off leaves requests as they are', async ($, on) => {
@@ -586,4 +601,49 @@ test('/route on is quiet when the exec model is "session"', async ($, on) => {
   const { route } = await boot($, on)
   await route('exec session')
   expect(await route('on')).not.toContain('Subagents')
+})
+
+const LINE = 'PRIMARY ~/x (main)  Opus 5.5\ncontext 10%'
+
+test('the exec phase goes on line 1 of the status line', async ($, on) => {
+  const { route, approve, render, lines } = await boot($, on)
+  await route('on')
+  await approve()
+  const ui = await render(LINE)
+  expect(lines.at(-1)).toBe('PRIMARY ~/x (main)  Opus 5.5 → sonnet · exec\ncontext 10%')
+  await ui.unmount()
+})
+
+test('the first render clears the pinned line, and phase changes redraw the status line', async ($, on) => {
+  const { route, approve, render, lines, statuses } = await boot($, on)
+  await route('on')
+  expect(statuses.at(-1)).toBe('route: base · session')
+  const ui = await render(LINE)
+  expect(statuses.at(-1)).toBeUndefined()
+  const pinned = statuses.length
+
+  await approve()
+  await ui.find({ type: 'Text' })
+  expect(lines.at(-1)).toBe('PRIMARY ~/x (main)  Opus 5.5 → sonnet · exec\ncontext 10%')
+  expect(statuses).toHaveLength(pinned)
+  await ui.unmount()
+})
+
+test('a main-thread request on another model changes what the line compares with', async ($, on) => {
+  const { route, approve, step, render, lines } = await boot($, on)
+  await route('on')
+  await approve()
+  await step({ turnId: 't2', model: 'claude-sonnet-5-5' })
+  await step({ turnId: 't3', agentId: 'a1', model: 'claude-haiku-5-5' })
+  const ui = await render('Sonnet 5.5')
+  expect(lines.at(-1)).toBe('Sonnet 5.5 · exec')
+  await ui.unmount()
+})
+
+test('with no status line drawn, the pinned line follows the phase', async ($, on) => {
+  const { route, approve, statuses, lines } = await boot($, on)
+  await route('on')
+  await approve()
+  expect(statuses.at(-1)).toBe('route: exec · sonnet')
+  expect(lines).toEqual([])
 })
