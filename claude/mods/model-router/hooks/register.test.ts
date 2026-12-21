@@ -124,7 +124,7 @@ test('each phase gets its own model and effort', async ($, on) => {
   expect(await step()).toMatchObject({ model: 'claude-opus-5-5', effort: undefined })
 
   mode(MODE.plan)
-  expect(await step()).toMatchObject({ model: 'claude-fable-5-2', effort: undefined })
+  expect(await step()).toMatchObject({ model: 'fable', effort: undefined })
 
   await approve()
   expect(await step()).toMatchObject({ model: 'sonnet', effort: 'medium' })
@@ -157,7 +157,7 @@ test('the mode changing mid-turn routes the next request in the new phase', asyn
   const { step, route, mode, exitPlan } = await boot($, on)
   await route('on')
   mode(MODE.plan)
-  expect(await step({ turnId: 't1', index: 0 })).toMatchObject({ model: 'claude-fable-5-2' })
+  expect(await step({ turnId: 't1', index: 0 })).toMatchObject({ model: 'fable' })
   await exitPlan()
   mode(MODE.edits)
   expect(await step({ turnId: 't1', index: 1 })).toMatchObject({ model: 'sonnet' })
@@ -166,7 +166,7 @@ test('the mode changing mid-turn routes the next request in the new phase', asyn
 test('a session that starts in plan mode starts in the plan phase', async ($, on) => {
   const { step, statuses } = await boot($, on, { env: 'on', mode: MODE.plan })
   expect(statuses.at(-1)).toBe('route: plan · fable')
-  expect(await step()).toMatchObject({ model: 'claude-fable-5-2' })
+  expect(await step()).toMatchObject({ model: 'fable' })
 })
 
 test('leaving plan mode without ExitPlanMode gives the base phase', async ($, on) => {
@@ -184,7 +184,7 @@ test('a refused plan stays in the plan phase, and a later hand-off is not an app
   mode(MODE.plan)
   await step()
   await exitPlan()
-  expect(await step()).toMatchObject({ model: 'claude-fable-5-2' })
+  expect(await step()).toMatchObject({ model: 'fable' })
   mode(MODE.normal)
   expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
 })
@@ -254,7 +254,7 @@ test('a typed prompt in plan mode keeps the plan phase', async ($, on) => {
   mode(MODE.plan)
   await step()
   await prompt()
-  expect(await step()).toMatchObject({ model: 'claude-fable-5-2' })
+  expect(await step()).toMatchObject({ model: 'fable' })
 })
 
 test('planning again during exec, then leaving by hand, gives the base phase', async ($, on) => {
@@ -262,7 +262,7 @@ test('planning again during exec, then leaving by hand, gives the base phase', a
   await route('on')
   await approve()
   mode(MODE.plan)
-  expect(await step()).toMatchObject({ model: 'claude-fable-5-2' })
+  expect(await step()).toMatchObject({ model: 'fable' })
   mode(MODE.normal)
   expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
 })
@@ -283,7 +283,7 @@ test('a subagent request does not read the mode', async ($, on) => {
   mode(MODE.plan)
   expect(await step({ agentId: 'a1' })).toMatchObject({ model: 'claude-opus-5-5' })
   expect(statuses.at(-1)).toBe('route: base · session')
-  expect(await step()).toMatchObject({ model: 'claude-fable-5-2' })
+  expect(await step()).toMatchObject({ model: 'fable' })
 })
 
 test('an engine mode that is not a string is ignored', async ($, on) => {
@@ -305,7 +305,7 @@ test('the variable set to "on" routes with the configured models', async ($, on)
   const { step, mode, approve, statuses } = await boot($, on, { env: 'ON' })
   expect(statuses.at(-1)).toBe('route: base · session')
   mode(MODE.plan)
-  expect(await step()).toMatchObject({ model: 'claude-fable-5-2' })
+  expect(await step()).toMatchObject({ model: 'fable' })
   await approve()
   expect(await step()).toMatchObject({ model: 'sonnet', effort: 'medium' })
 })
@@ -314,7 +314,7 @@ test('the variable set to "session" routes plan only', async ($, on) => {
   const { step, mode, approve, statuses } = await boot($, on, { env: 'session' })
   expect(await step({ model: 'claude-sonnet-5-5' })).toMatchObject({ model: 'claude-sonnet-5-5' })
   mode(MODE.plan)
-  expect(await step({ model: 'claude-sonnet-5-5' })).toMatchObject({ model: 'claude-fable-5-2' })
+  expect(await step({ model: 'claude-sonnet-5-5' })).toMatchObject({ model: 'fable' })
   expect(statuses.at(-1)).toBe('route: plan · fable')
   await approve()
   expect(await step({ model: 'claude-sonnet-5-5' })).toMatchObject({ model: 'claude-sonnet-5-5' })
@@ -417,7 +417,7 @@ test('a saved phase is restored', async ($, on) => {
 // state from the version that saved `mode` and `executing` in place of `phase`
 for (const [name, saved, model] of [
   ['executing outside plan mode is exec', { mode: 'default', executing: true }, 'sonnet'],
-  ['executing in plan mode is plan', { mode: 'plan', executing: true }, 'claude-fable-5-2'],
+  ['executing in plan mode is plan', { mode: 'plan', executing: true }, 'fable'],
   ['not executing is base', { mode: 'acceptEdits', executing: false }, 'claude-opus-5-5'],
 ] as const) {
   test(`saved state with mode and executing: ${name}`, async ($, on) => {
@@ -463,12 +463,12 @@ test('a fallback in the same turn is left alone, and the next turn routes again'
   const { step, route, mode } = await boot($, on)
   await route('on')
   mode(MODE.plan)
-  expect(await step({ turnId: 't1', index: 0 })).toMatchObject({ model: 'claude-fable-5-2' })
+  expect(await step({ turnId: 't1', index: 0 })).toMatchObject({ model: 'fable' })
   // Claude Code retried on another model after the routed one failed.
   expect(await step({ turnId: 't1', index: 1, model: 'claude-haiku-5-5' })).toMatchObject({
     model: 'claude-haiku-5-5',
   })
-  expect(await step({ turnId: 't2', index: 0 })).toMatchObject({ model: 'claude-fable-5-2' })
+  expect(await step({ turnId: 't2', index: 0 })).toMatchObject({ model: 'fable' })
 })
 
 test('a phase change after a fallback still routes', async ($, on) => {
@@ -488,7 +488,7 @@ test('/route with no words shows the state', async ($, on) => {
   const { route } = await boot($, on)
   const text = await route('')
   expect(text).toContain('Routing is off.')
-  expect(text).toContain('Plan: claude-fable-5-2, effort session')
+  expect(text).toContain('Plan: fable, effort session')
   expect(text).toContain('Exec: sonnet, effort medium')
   expect(text).toContain('Base: session, effort session')
   expect(text).toContain('Current phase: base.')

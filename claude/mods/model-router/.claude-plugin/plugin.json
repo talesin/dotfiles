@@ -1,13 +1,13 @@
 {
   "name": "model-router",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Sends planning requests, plan-execution requests and all other requests to separate models",
   "userConfig": {
     "planModel": {
       "type": "string",
       "title": "Planning model",
       "description": "Model for requests made in plan mode. \"session\" keeps the session's model.",
-      "default": "claude-fable-5-2"
+      "default": "fable"
     },
     "planEffort": {
       "type": "string",

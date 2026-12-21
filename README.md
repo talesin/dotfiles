@@ -56,7 +56,7 @@ Change routing inside a session with `/route`:
 
 Effort is `session`, `low`, `medium`, `high`, `xhigh` or `max`. `session` for a model or an effort leaves it as Claude Code chose it. Setting a phase does not turn routing on. While routing is on, a line under the prompt shows the current phase, for example `route: plan · fable`. The model in the main status line stays the session's.
 
-The defaults for a new session are fields in `/config`: `planModel` (`claude-fable-5-2`), `planEffort` (`session`), `execModel` (`sonnet`), `execEffort` (`medium`), `baseModel` (`session`) and `baseEffort` (`session`). Changes made with `/route` apply to the session and win over them.
+The defaults for a new session are fields in `/config`: `planModel` (`fable`), `planEffort` (`session`), `execModel` (`sonnet`), `execEffort` (`medium`), `baseModel` (`session`) and `baseEffort` (`session`). Changes made with `/route` apply to the session and win over them.
 
 Limits:
 
