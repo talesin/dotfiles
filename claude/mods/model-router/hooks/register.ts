@@ -6,6 +6,7 @@ import {
   describeState,
   initialState,
   isPhaseName,
+  isTypedOrigin,
   parseRoute,
   parseState,
   resolve,
@@ -27,6 +28,10 @@ let live: RouterState | undefined
 let last: { turnId: string; engineModel: string; sentModel: string } | undefined
 let failed = new Set<string>()
 
+// ExitPlanMode was called since the mode last read plan. The mode read next says
+// which way it went: still plan is a refusal, anything else an approval.
+let exitCalled = false
+
 const show = ($: EngineInterface, state: RouterState, options: PluginOptions) =>
   $.ui.status(statusText(state, resolve(state, options)))
 
@@ -47,15 +52,20 @@ const commit = async (
   show($, next, options)
 }
 
-// a missing source counts as typed; notifications and wakeups are not
-const isTyped = (source: string | undefined) =>
-  source === undefined || source === 'user' || source === 'sdk'
-
 const advance = async ($: EngineInterface, options: PluginOptions, signal: Signal) => {
   const state = await current($)
   if (!state) return
   const phase = transition(state.phase, signal)
   if (phase !== state.phase) await commit($, { ...state, phase }, options)
+}
+
+// The engine holds the permission mode, so no hook payload has to carry it.
+const syncMode = async ($: EngineInterface, options: PluginOptions, known?: unknown) => {
+  const mode = known ?? (await $.state.get({ plugin: 'engine', key: 'mode' })).value
+  if (typeof mode !== 'string') return
+  const approvedPlan = exitCalled
+  exitCalled = false
+  await advance($, options, { kind: 'mode', mode, approvedPlan })
 }
 
 export const register: Register = (on, options) => {
@@ -84,45 +94,39 @@ export const register: Register = (on, options) => {
     } else {
       await commit($, initialState(), options)
     }
+    await syncMode($, options)
     return next(e)
   })
 
-  // a clear in plan mode is assumed to be the plan approval, so exec
-  on('classic.SessionStart', async ($, e, next) => {
-    // startup fires before session.start, with nothing to keep
-    if (e.source !== 'startup' && live) {
-      const phase = e.source === 'clear' ? transition(live.phase, { kind: 'clear' }) : live.phase
-      // forced: a clear wiped $.state
-      await commit($, { ...live, phase }, options, true)
-    }
+  // No classic.* hooks: a managed settings hook can end that chain above every
+  // module, so the events below, which never pass through it, carry the signals.
+  on('state.set', { plugin: 'engine', key: 'mode' }, async ($, e, next) => {
+    await syncMode($, options, e.value)
     return next(e)
-  }).catch(($, e, next) => next(e))
+  })
 
-  // a typed prompt ends exec
-  on('classic.UserPromptSubmit', async ($, e, next) => {
-    if (e.agent_id === undefined) {
-      await advance($, options, {
-        kind: 'prompt',
-        typed: isTyped(e.source),
-        mode: e.permission_mode || undefined,
-      })
-    }
+  on('tool.call', async ($, e, next) => {
+    if (e.tool === 'ExitPlanMode' && e.agentId === undefined) exitCalled = true
     return next(e)
-  }).catch(($, e, next) => next(e))
+  })
 
-  // carries mode changes before the next request, and the ExitPlanMode that marks approval
-  on('classic.PostToolBatch', async ($, e, next) => {
-    if (e.agent_id === undefined) {
-      await advance($, options, {
-        kind: 'batch',
-        approvedPlan: e.tool_calls.some(call => call.tool_name === 'ExitPlanMode'),
-        mode: e.permission_mode || undefined,
-      })
-    }
+  // a typed prompt ends exec; one a task notification or a wakeup sent does not
+  on('prompt.submit', async ($, e, next) => {
+    if (!e.isMeta && isTypedOrigin(e.origin)) await advance($, options, { kind: 'prompt' })
     return next(e)
-  }).catch(($, e, next) => next(e))
+  })
+
+  // /clear starts a new session and wipes $.state; live is the copy that survives
+  on('session.load', async ($, e, next) => {
+    const result = await next(e)
+    if (e.id === undefined && live) await $.state.set(ref, live)
+    return result
+  })
 
   on('turn.step', async function* ($, e, next) {
+    // a mode change is also caught here, in case its event was missed
+    if (e.agentId === undefined) await syncMode($, options)
+
     const state = await current($)
     if (!state?.enabled || e.agentId !== undefined) return yield* next(e)
 

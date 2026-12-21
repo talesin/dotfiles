@@ -1,57 +1,40 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { PhaseName } from '../types'
-import { PHASE_NAMES, transition } from './route'
+import { PHASE_NAMES, isTypedOrigin, transition } from './route'
 import type { Signal } from './route'
 
 type Row = [phase: PhaseName, signal: Signal, expected: PhaseName]
 
-const prompt = (typed: boolean, mode?: string): Signal => ({ kind: 'prompt', typed, ...(mode ? { mode } : {}) })
-const batch = (approvedPlan: boolean, mode?: string): Signal => ({
-  kind: 'batch',
-  approvedPlan,
-  ...(mode ? { mode } : {}),
-})
-const clear: Signal = { kind: 'clear' }
+const mode = (named: string, approvedPlan = false): Signal => ({ kind: 'mode', mode: named, approvedPlan })
+const prompt: Signal = { kind: 'prompt' }
 
 const rows: Row[] = [
-  // a mode of plan wins from every phase, on every event type
-  ['base', batch(false, 'plan'), 'plan'],
-  ['exec', batch(false, 'plan'), 'plan'],
-  ['plan', batch(true, 'plan'), 'plan'],
-  ['base', prompt(true, 'plan'), 'plan'],
-  ['exec', prompt(false, 'plan'), 'plan'],
-  // an event with no mode leaves plan alone
-  ['plan', batch(false), 'plan'],
-  ['plan', prompt(true), 'plan'],
-  ['plan', prompt(false), 'plan'],
-  // approval: only a plan that was being made and whose mode has moved on
-  ['plan', batch(true, 'default'), 'exec'],
-  ['plan', batch(true, 'acceptEdits'), 'exec'],
-  ['base', batch(true, 'default'), 'base'],
-  ['exec', batch(true, 'default'), 'exec'],
-  ['plan', batch(true), 'plan'],
-  // leaving plan mode by hand
-  ['plan', batch(false, 'default'), 'base'],
-  ['plan', batch(false, 'acceptEdits'), 'base'],
-  ['plan', prompt(false, 'default'), 'base'],
-  // other batches change nothing
-  ['base', batch(false, 'default'), 'base'],
-  ['exec', batch(false, 'acceptEdits'), 'exec'],
-  ['exec', batch(false), 'exec'],
-  // a typed prompt ends exec, whatever mode it names or none
-  ['exec', prompt(true), 'base'],
-  ['exec', prompt(true, 'default'), 'base'],
-  ['exec', prompt(true, 'acceptEdits'), 'base'],
-  ['base', prompt(true, 'default'), 'base'],
-  // a prompt nobody typed ends nothing
-  ['exec', prompt(false), 'exec'],
-  ['exec', prompt(false, 'default'), 'exec'],
-  ['base', prompt(false, 'default'), 'base'],
-  // a clear leaves plan mode, which means the plan was approved
-  ['plan', clear, 'exec'],
-  ['exec', clear, 'exec'],
-  ['base', clear, 'base'],
+  // a mode of plan wins from every phase, ExitPlanMode called or not
+  ['base', mode('plan'), 'plan'],
+  ['exec', mode('plan'), 'plan'],
+  ['plan', mode('plan'), 'plan'],
+  // a refused plan leaves the mode at plan
+  ['plan', mode('plan', true), 'plan'],
+  ['base', mode('plan', true), 'plan'],
+  // approval: plan mode left after ExitPlanMode was called
+  ['plan', mode('default', true), 'exec'],
+  ['plan', mode('acceptEdits', true), 'exec'],
+  // plan mode left by hand
+  ['plan', mode('default'), 'base'],
+  ['plan', mode('acceptEdits'), 'base'],
+  // ExitPlanMode outside plan mode starts nothing
+  ['base', mode('default', true), 'base'],
+  ['exec', mode('default', true), 'exec'],
+  // other mode changes leave exec and base alone
+  ['base', mode('default'), 'base'],
+  ['base', mode('acceptEdits'), 'base'],
+  ['exec', mode('default'), 'exec'],
+  ['exec', mode('acceptEdits'), 'exec'],
+  // a typed prompt ends exec, and in plan mode changes nothing
+  ['exec', prompt, 'base'],
+  ['base', prompt, 'base'],
+  ['plan', prompt, 'plan'],
 ]
 
 for (const [phase, signal, expected] of rows) {
@@ -62,7 +45,34 @@ for (const [phase, signal, expected] of rows) {
 
 test('every phase has a row that leaves it and one that reaches it', () => {
   for (const name of PHASE_NAMES) {
-    expect(rows.some(([from]) => from === name), `from ${name}`).toBe(true)
-    expect(rows.some(([, , to]) => to === name), `to ${name}`).toBe(true)
+    expect(rows.some(([from, , to]) => from === name && to !== name), `from ${name}`).toBe(true)
+    expect(rows.some(([from, , to]) => to === name && from !== name), `to ${name}`).toBe(true)
   }
 })
+
+const origins: [origin: Parameters<typeof isTypedOrigin>[0], typed: boolean][] = [
+  [{ kind: 'composer' }, true],
+  [{ kind: 'bridge' }, true],
+  [{ kind: 'sdk' }, true],
+  [{ kind: 'channel' }, true],
+  [{ kind: 'slack-ping' }, true],
+  [{ kind: 'plugin', asUser: true }, true],
+  [undefined, true],
+  [{ kind: 'plugin' }, false],
+  [{ kind: 'task-notification' }, false],
+  [{ kind: 'scheduled-trigger' }, false],
+  [{ kind: 'peer' }, false],
+  [{ kind: 'peer-send-message' }, false],
+  [{ kind: 'projects-relay' }, false],
+  [{ kind: 'coordinator' }, false],
+  [{ kind: 'observer' }, false],
+  [{ kind: 'observer-activity' }, false],
+  [{ kind: 'auto-continuation' }, false],
+  [{ kind: 'unclassified' }, false],
+]
+
+for (const [origin, typed] of origins) {
+  test(`a prompt from ${origin ? JSON.stringify(origin) : 'no origin'} ${typed ? 'is' : 'is not'} typed`, () => {
+    expect(isTypedOrigin(origin)).toBe(typed)
+  })
+}

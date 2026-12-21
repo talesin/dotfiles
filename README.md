@@ -62,7 +62,6 @@ Limits:
 
 - Each model has its own prompt cache, so the first request after a switch reads the whole conversation uncached.
 - A new effort takes hold when a turn starts, not partway through one. After a plan is approved in place, the model switches at once, but the planning effort stays until your next prompt. Approving with the option that clears context starts a new turn, so both switch.
-- The phase shown under the prompt is the one of the last request. In a session started in plan mode it reads `base` until the first prompt.
 - Routing follows plan mode, not Claude Code's planning sidebar, which takes the place of plan mode in wide fullscreen terminals. `claude/settings.json` turns the sidebar off (`cc-plugin-plan@builtin`), so `Shift+Tab` and `/plan` enter plan mode. The secondary profile does not get that setting; turn the sidebar off there in `/plugin`, under Built-in.
 - Subagents that name no model inherit the session's model, not the routed one. `/route on` says so when the two differ.
 - Avoid an execution model with a smaller context window than the session's.

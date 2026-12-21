@@ -49,24 +49,29 @@ export const resolve = (state: RouterState, options: Options): Phases => ({
   base: resolvePhase('base', state.base, options),
 })
 
+// What moves the phase: the permission mode now in force (read from the engine),
+// whether ExitPlanMode was called since the mode last read plan, or a prompt a
+// person typed.
 export type Signal =
-  | { kind: 'prompt'; typed: boolean; mode?: string }
-  | { kind: 'batch'; approvedPlan: boolean; mode?: string }
-  | { kind: 'clear' }
+  | { kind: 'mode'; mode: string; approvedPlan: boolean }
+  | { kind: 'prompt' }
 
 export const transition = (phase: PhaseName, signal: Signal): PhaseName => {
-  // a clear leaves plan mode, which is how an approval that clears context looks
-  if (signal.kind === 'clear') return phase === 'base' ? 'base' : 'exec'
-
-  const planning = signal.mode === undefined ? phase === 'plan' : signal.mode === 'plan'
-  if (planning) return 'plan'
-
-  // a prompt nobody typed (notification, wakeup) ends nothing
-  if (signal.kind === 'prompt') return signal.typed || phase === 'plan' ? 'base' : phase
+  // a typed prompt ends exec; in plan mode it changes nothing
+  if (signal.kind === 'prompt') return phase === 'plan' ? 'plan' : 'base'
+  if (signal.mode === 'plan') return 'plan'
   // ExitPlanMode outside plan mode starts nothing
   if (phase === 'plan') return signal.approvedPlan ? 'exec' : 'base'
   return phase
 }
+
+// Whether a prompt came from a person. A notification, a scheduled firing, a peer
+// session and a plugin's own prompt did not; a continuation the UI sends for the
+// person and an origin the engine could not name are not counted as typed.
+const TYPED_ORIGINS: readonly string[] = ['composer', 'bridge', 'sdk', 'channel', 'slack-ping']
+
+export const isTypedOrigin = (origin: { kind: string; asUser?: true } | undefined): boolean =>
+  origin === undefined || TYPED_ORIGINS.includes(origin.kind) || (origin.kind === 'plugin' && origin.asUser === true)
 
 export type Request = { model: string; effort?: string | number; agentId?: string }
 export type Routed = { model: string; effort?: string | number }

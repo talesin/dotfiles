@@ -1,20 +1,23 @@
-import type { On } from 'claude-code'
+import type { On, PromptOrigin } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
 type Seen = { model: string; effort?: string | number; agentId?: string }
 
 const PRESENTATION = { isFullscreen: false, columns: 80 }
+const MODE = { plan: 'plan', normal: 'default', edits: 'acceptEdits' }
 
 // Stands in for the engine beneath the plugin and records what reaches it.
 const boot = async (
   $: Engine,
   on: On,
-  opts: { env?: string; sessionModel?: string; start?: boolean } = {},
+  opts: { env?: string; sessionModel?: string; start?: boolean; mode?: unknown } = {},
 ) => {
   const sent: Seen[] = []
   const statuses: (string | undefined)[] = []
   const envSets: { name: string; value?: string }[] = []
+  // what the engine reports as the permission mode
+  let engineMode: unknown = opts.mode ?? MODE.normal
 
   on('command.register', () => ({ value: { command: 'route' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -29,9 +32,13 @@ const boot = async (
     statuses.push(e.text)
     return { value: undefined }
   })
-  on('classic.SessionStart', () => ({}))
-  on('classic.UserPromptSubmit', () => ({}))
-  on('classic.PostToolBatch', () => ({}))
+  on('state.get', { plugin: 'engine', key: 'mode' }, () => ({
+    value: { value: engineMode as string, version: 1 },
+  }))
+  on('tool.call', () => ({ result: {} }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  // nothing beneath binds a session here, so the swap is refused after the plugin has seen it
+  on('session.load', () => ({ skip: 'no session in the test' }))
   on('session.model', () => ({ value: opts.sessionModel ?? 'claude-opus-5-5' }))
   on('turn.step', async function* (_, e) {
     sent.push({ model: e.model, effort: e.effort, agentId: e.agentId })
@@ -75,36 +82,30 @@ const boot = async (
       })
     ).text ?? ''
 
-  const batch = (tools: string[], permission_mode?: string, agent_id?: string) =>
-    $.classic.PostToolBatch({
-      tool_calls: tools.map((tool_name, i) => ({ tool_name, tool_input: {}, tool_use_id: `toolu_${i}` })),
-      ...(permission_mode ? { permission_mode } : {}),
-      ...(agent_id ? { agent_id } : {}),
-    })
-
-  const mode = (permission_mode: string, agent_id?: string) => batch([], permission_mode, agent_id)
-
-  // ExitPlanMode is not first, so a first-call check would miss it
-  const approve = (permission_mode = 'default', agent_id?: string) =>
-    batch(['Read', 'ExitPlanMode'], permission_mode, agent_id)
-
-  // plan mode first: ExitPlanMode only runs there
-  const enterExec = async (modeAfter = 'default') => {
-    await mode('plan')
-    await approve(modeAfter)
+  // the next request or event reads it
+  const mode = (named: string) => {
+    engineMode = named
   }
 
-  const prompt = (permission_mode?: string, agent_id?: string, source?: string) =>
-    $.classic.UserPromptSubmit({
-      prompt: 'go on',
-      ...(permission_mode ? { permission_mode } : {}),
-      ...(agent_id ? { agent_id } : {}),
-      ...(source ? { source: source as 'user' } : {}),
-    })
+  const exitPlan = (agentId?: string) =>
+    $.tool.call({ tool: 'ExitPlanMode', ...(agentId ? { agentId } : {}) })
 
-  const clear = () => $.classic.SessionStart({ source: 'clear' })
+  // a request in plan mode comes first, as ExitPlanMode only runs there; the last
+  // one stands in for the mode event the engine raises when the mode changes
+  const approve = async (after = MODE.normal) => {
+    mode(MODE.plan)
+    await step({ turnId: 'approval' })
+    await exitPlan()
+    mode(after)
+    await step({ turnId: 'approval' })
+  }
 
-  return { sent, statuses, envSets, step, route, mode, approve, enterExec, prompt, clear, batch }
+  const prompt = (origin: PromptOrigin = { kind: 'composer' }, isMeta = false) =>
+    $.prompt.submit({ text: 'go on', wait: false, origin, ...(isMeta ? { isMeta: true as const } : {}) })
+
+  const newSession = (id?: string) => $.session.load(id ? { id } : {})
+
+  return { sent, statuses, envSets, step, route, mode, exitPlan, approve, prompt, newSession }
 }
 
 test('routing off leaves requests as they are', async ($, on) => {
@@ -122,22 +123,22 @@ test('each phase gets its own model and effort', async ($, on) => {
   await route('on')
   expect(await step()).toMatchObject({ model: 'claude-opus-5-5', effort: undefined })
 
-  await mode('plan')
+  mode(MODE.plan)
   expect(await step()).toMatchObject({ model: 'claude-fable-5-2', effort: undefined })
 
-  await approve('default')
+  await approve()
   expect(await step()).toMatchObject({ model: 'sonnet', effort: 'medium' })
 
-  await prompt('default')
+  await prompt()
   expect(await step()).toMatchObject({ model: 'claude-opus-5-5', effort: undefined })
 })
 
 test('"session" leaves a model or an effort alone', async ($, on) => {
-  const { step, route, enterExec } = await boot($, on)
+  const { step, route, approve } = await boot($, on)
   // exec defaults to sonnet at medium; an explicit "session" has to beat that
   await route('exec session session')
   await route('on')
-  await enterExec()
+  await approve()
   expect(await step({ effort: 'high' })).toMatchObject({ model: 'claude-opus-5-5', effort: 'high' })
   expect(await step({ turnId: 't2' })).toMatchObject({ model: 'claude-opus-5-5', effort: undefined })
 })
@@ -153,109 +154,117 @@ test(
 )
 
 test('the mode changing mid-turn routes the next request in the new phase', async ($, on) => {
-  const { step, route, mode, approve } = await boot($, on)
+  const { step, route, mode, exitPlan } = await boot($, on)
   await route('on')
-  await mode('plan')
+  mode(MODE.plan)
   expect(await step({ turnId: 't1', index: 0 })).toMatchObject({ model: 'claude-fable-5-2' })
-  await approve('acceptEdits')
+  await exitPlan()
+  mode(MODE.edits)
   expect(await step({ turnId: 't1', index: 1 })).toMatchObject({ model: 'sonnet' })
+})
+
+test('a session that starts in plan mode starts in the plan phase', async ($, on) => {
+  const { step, statuses } = await boot($, on, { env: 'on', mode: MODE.plan })
+  expect(statuses.at(-1)).toBe('route: plan · fable')
+  expect(await step()).toMatchObject({ model: 'claude-fable-5-2' })
 })
 
 test('leaving plan mode without ExitPlanMode gives the base phase', async ($, on) => {
   const { step, route, mode } = await boot($, on)
   await route('on')
-  await mode('plan')
-  await mode('default')
+  mode(MODE.plan)
+  await step()
+  mode(MODE.normal)
   expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
 })
 
-test('a refused plan stays in the plan phase', async ($, on) => {
-  const { step, route, mode, approve } = await boot($, on)
+test('a refused plan stays in the plan phase, and a later hand-off is not an approval', async ($, on) => {
+  const { step, route, mode, exitPlan } = await boot($, on)
   await route('on')
-  await mode('plan')
-  await approve('plan')
+  mode(MODE.plan)
+  await step()
+  await exitPlan()
   expect(await step()).toMatchObject({ model: 'claude-fable-5-2' })
-})
-
-test('a subagent approving a plan starts nothing', async ($, on) => {
-  const { step, route, approve } = await boot($, on)
-  await route('on')
-  await approve('default', 'a1')
+  mode(MODE.normal)
   expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
 })
 
-test('an ExitPlanMode batch outside plan mode starts nothing', async ($, on) => {
-  const { step, route, approve } = await boot($, on)
+test('a subagent calling ExitPlanMode starts nothing', async ($, on) => {
+  const { step, route, mode, exitPlan } = await boot($, on)
   await route('on')
-  await approve('default')
+  mode(MODE.plan)
+  await step()
+  await exitPlan('a1')
+  mode(MODE.normal)
   expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
 })
 
-test('an ExitPlanMode batch that names no mode starts nothing', async ($, on) => {
-  const { step, route, mode, batch } = await boot($, on)
+test('ExitPlanMode outside plan mode starts nothing, now or at the next plan mode', async ($, on) => {
+  const { step, route, mode, exitPlan } = await boot($, on)
   await route('on')
-  await mode('plan')
-  await batch(['ExitPlanMode'])
-  expect(await step()).toMatchObject({ model: 'claude-fable-5-2' })
+  await exitPlan()
+  expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
+  mode(MODE.plan)
+  await step()
+  mode(MODE.normal)
+  expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
 })
 
-for (const named of [undefined, 'default', 'acceptEdits']) {
-  test(`the exec phase lasts until a typed prompt naming ${named ?? 'no mode'}`, async ($, on) => {
-    const { step, route, enterExec, prompt } = await boot($, on)
+for (const origin of [{ kind: 'composer' }, { kind: 'bridge' }, { kind: 'sdk' }] as const) {
+  test(`the exec phase lasts until a prompt from ${origin.kind}`, async ($, on) => {
+    const { step, route, approve, prompt } = await boot($, on)
     await route('on')
-    await enterExec('acceptEdits')
+    await approve(MODE.edits)
     expect(await step()).toMatchObject({ model: 'sonnet' })
     expect(await step({ turnId: 't1', index: 1 })).toMatchObject({ model: 'sonnet' })
-    await prompt(named)
+    await prompt(origin)
     expect(await step({ turnId: 't2' })).toMatchObject({ model: 'claude-opus-5-5' })
   })
 }
 
-test('a typed prompt that names plan mode lands in plan, then base once plan mode is left', async ($, on) => {
-  const { step, route, enterExec, prompt, mode } = await boot($, on)
-  await route('on')
-  await enterExec()
-  await prompt('plan')
-  expect(await step()).toMatchObject({ model: 'claude-fable-5-2' })
-  await mode('default')
-  expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
-})
+for (const origin of [
+  { kind: 'task-notification' },
+  { kind: 'scheduled-trigger' },
+  { kind: 'peer' },
+  { kind: 'auto-continuation' },
+  { kind: 'plugin', name: 'other' },
+] as const) {
+  test(`a prompt from ${origin.kind} does not end the exec phase, a typed one does`, async ($, on) => {
+    const { step, route, approve, prompt } = await boot($, on)
+    await route('on')
+    await approve()
+    await prompt(origin)
+    expect(await step()).toMatchObject({ model: 'sonnet' })
+    await prompt()
+    expect(await step({ turnId: 't2' })).toMatchObject({ model: 'claude-opus-5-5' })
+  })
+}
 
-test('a subagent prompt does not end the exec phase', async ($, on) => {
-  const { step, route, enterExec, prompt } = await boot($, on)
+test('a prompt flagged as not typed does not end the exec phase', async ($, on) => {
+  const { step, route, approve, prompt } = await boot($, on)
   await route('on')
-  await enterExec()
-  await prompt('default', 'a1')
+  await approve()
+  await prompt({ kind: 'composer' }, true)
   expect(await step()).toMatchObject({ model: 'sonnet' })
 })
 
-for (const source of ['system', 'loop_wakeup', 'schedule_wakeup', 'poll_event']) {
-  test(`a ${source} prompt does not end the exec phase, a typed one does`, async ($, on) => {
-    const { step, route, enterExec, prompt } = await boot($, on)
-    await route('on')
-    await enterExec()
-    await prompt('default', undefined, source)
-    expect(await step()).toMatchObject({ model: 'sonnet' })
-    await prompt('default', undefined, 'user')
-    expect(await step({ turnId: 't2' })).toMatchObject({ model: 'claude-opus-5-5' })
-  })
-}
-
-test('planning again during exec, then leaving by hand, gives the base phase', async ($, on) => {
-  const { step, route, enterExec, mode } = await boot($, on)
+test('a typed prompt in plan mode keeps the plan phase', async ($, on) => {
+  const { step, route, mode, prompt } = await boot($, on)
   await route('on')
-  await enterExec()
-  await mode('plan')
+  mode(MODE.plan)
+  await step()
+  await prompt()
   expect(await step()).toMatchObject({ model: 'claude-fable-5-2' })
-  await mode('default')
-  expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
 })
 
-test('the prompt event records the mode too', async ($, on) => {
-  const { step, route } = await boot($, on)
+test('planning again during exec, then leaving by hand, gives the base phase', async ($, on) => {
+  const { step, route, approve, mode } = await boot($, on)
   await route('on')
-  await $.classic.UserPromptSubmit({ prompt: 'plan it', permission_mode: 'plan' })
+  await approve()
+  mode(MODE.plan)
   expect(await step()).toMatchObject({ model: 'claude-fable-5-2' })
+  mode(MODE.normal)
+  expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
 })
 
 test('subagent requests are not routed', async ($, on) => {
@@ -268,30 +277,26 @@ test('subagent requests are not routed', async ($, on) => {
   })
 })
 
-test('events from a subagent do not change the mode', async ($, on) => {
-  const { step, route, mode } = await boot($, on)
+test('a subagent request does not read the mode', async ($, on) => {
+  const { step, route, mode, statuses } = await boot($, on)
   await route('on')
-  await mode('plan', 'a1')
-  expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
-
-  await mode('plan')
-  await $.classic.UserPromptSubmit({ prompt: 'x', permission_mode: 'default', agent_id: 'a1' })
+  mode(MODE.plan)
+  expect(await step({ agentId: 'a1' })).toMatchObject({ model: 'claude-opus-5-5' })
+  expect(statuses.at(-1)).toBe('route: base · session')
   expect(await step()).toMatchObject({ model: 'claude-fable-5-2' })
 })
 
-test('an event with no mode leaves the mode alone', async ($, on) => {
-  const { step, route, mode } = await boot($, on)
+test('an engine mode that is not a string is ignored', async ($, on) => {
+  const { step, route } = await boot($, on, { mode: 3 })
   await route('on')
-  await mode('plan')
-  await $.classic.UserPromptSubmit({ prompt: 'x' })
-  expect(await step()).toMatchObject({ model: 'claude-fable-5-2' })
+  expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
 })
 
 test('the environment variable turns routing on with that exec model, then is unset', async ($, on) => {
-  const { step, envSets, statuses, enterExec } = await boot($, on, { env: 'haiku' })
+  const { step, envSets, statuses, approve } = await boot($, on, { env: 'haiku' })
   expect(envSets).toEqual([{ name: 'CLAUDE_MODEL_ROUTER', value: undefined }])
   expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
-  await enterExec()
+  await approve()
   expect(await step()).toMatchObject({ model: 'haiku', effort: 'medium' })
   expect(statuses.at(-1)).toBe('route: exec · haiku')
 })
@@ -299,19 +304,19 @@ test('the environment variable turns routing on with that exec model, then is un
 test('the variable set to "on" routes with the configured models', async ($, on) => {
   const { step, mode, approve, statuses } = await boot($, on, { env: 'ON' })
   expect(statuses.at(-1)).toBe('route: base · session')
-  await mode('plan')
+  mode(MODE.plan)
   expect(await step()).toMatchObject({ model: 'claude-fable-5-2' })
-  await approve('default')
+  await approve()
   expect(await step()).toMatchObject({ model: 'sonnet', effort: 'medium' })
 })
 
 test('the variable set to "session" routes plan only', async ($, on) => {
   const { step, mode, approve, statuses } = await boot($, on, { env: 'session' })
   expect(await step({ model: 'claude-sonnet-5-5' })).toMatchObject({ model: 'claude-sonnet-5-5' })
-  await mode('plan')
+  mode(MODE.plan)
   expect(await step({ model: 'claude-sonnet-5-5' })).toMatchObject({ model: 'claude-fable-5-2' })
   expect(statuses.at(-1)).toBe('route: plan · fable')
-  await approve('default')
+  await approve()
   expect(await step({ model: 'claude-sonnet-5-5' })).toMatchObject({ model: 'claude-sonnet-5-5' })
   expect(statuses.at(-1)).toBe('route: exec · session')
 })
@@ -322,82 +327,56 @@ test('a blank variable changes nothing but is still unset', async ($, on) => {
   expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
 })
 
-test('a clear made in plan mode starts exec, and the next typed prompt ends it', async ($, on) => {
-  const { step, route, mode, prompt, clear, statuses } = await boot($, on)
+test('a new session after a plan approval keeps exec until a typed prompt', async ($, on) => {
+  const { step, route, approve, prompt, newSession, statuses } = await boot($, on)
   await route('on')
-  await mode('plan')
-  expect(await step()).toMatchObject({ model: 'claude-fable-5-2' })
-
-  await clear()
+  await approve()
+  await newSession()
   expect(await step()).toMatchObject({ model: 'sonnet' })
   expect(statuses.at(-1)).toBe('route: exec · sonnet')
-  await prompt('default')
+  await prompt()
   expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
   expect(statuses.at(-1)).toBe('route: base · session')
-  await mode('plan')
-  expect(await step()).toMatchObject({ model: 'claude-fable-5-2' })
 })
 
-test('a clear after a plan approval keeps exec', async ($, on) => {
-  const { step, route, enterExec, clear } = await boot($, on)
-  await route('on')
-  await enterExec()
-  await clear()
-  expect(await step()).toMatchObject({ model: 'sonnet' })
-})
-
-test('the phase is saved to $.state when it changes, and a clear saves it again', async ($, on) => {
+test('the phase is saved to $.state when it changes, and a new session saves it again', async ($, on) => {
   const writes: { phase?: string }[] = []
   // the harness skips a hook that returns no { value }
   on('state.set', (_, e) => {
     writes.push(e.value as { phase?: string })
     return { value: { isSet: true as const, version: writes.length } }
   })
-  const { route, enterExec, clear } = await boot($, on)
+  const { route, approve, step, newSession } = await boot($, on)
   await route('on')
-  await enterExec()
+  await approve()
+  await step()
   expect(writes.at(-1)).toMatchObject({ phase: 'exec' })
 
   writes.length = 0
-  await clear()
+  await newSession()
   expect(writes).toHaveLength(1)
   expect(writes[0]).toMatchObject({ phase: 'exec' })
 })
 
+test('loading a saved session by id does not overwrite its state', async ($, on) => {
+  const writes: unknown[] = []
+  on('state.set', (_, e) => {
+    writes.push(e.value)
+    return { value: { isSet: true as const, version: writes.length } }
+  })
+  const { route, newSession } = await boot($, on)
+  await route('on')
+  writes.length = 0
+  await newSession('earlier')
+  expect(writes).toEqual([])
+})
+
 test('the phase is tracked while routing is off', async ($, on) => {
-  const { step, route, enterExec } = await boot($, on)
-  await enterExec()
+  const { step, route, approve } = await boot($, on)
+  await approve()
+  await step()
   await route('on')
   expect(await step()).toMatchObject({ model: 'sonnet' })
-})
-
-test('a clear outside plan mode sends the next request as base', async ($, on) => {
-  const { step, route } = await boot($, on)
-  await route('on')
-  await $.classic.SessionStart({ source: 'clear' })
-  expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
-})
-
-test('a compact during exec keeps exec', async ($, on) => {
-  const { step, route, enterExec } = await boot($, on)
-  await route('on')
-  await enterExec()
-  await $.classic.SessionStart({ source: 'compact' })
-  expect(await step()).toMatchObject({ model: 'sonnet' })
-})
-
-test('a compact in plan mode keeps the mode', async ($, on) => {
-  const { step, route, mode } = await boot($, on)
-  await route('on')
-  await mode('plan')
-  await $.classic.SessionStart({ source: 'compact' })
-  expect(await step()).toMatchObject({ model: 'claude-fable-5-2' })
-})
-
-test('a start-up event before session.start does nothing', async ($, on) => {
-  const { step } = await boot($, on, { start: false })
-  await $.classic.SessionStart({ source: 'startup' })
-  expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
 })
 
 test('saved state is restored', async ($, on) => {
@@ -483,7 +462,7 @@ test('saved state outranks the environment variable, which is still unset', asyn
 test('a fallback in the same turn is left alone, and the next turn routes again', async ($, on) => {
   const { step, route, mode } = await boot($, on)
   await route('on')
-  await mode('plan')
+  mode(MODE.plan)
   expect(await step({ turnId: 't1', index: 0 })).toMatchObject({ model: 'claude-fable-5-2' })
   // Claude Code retried on another model after the routed one failed.
   expect(await step({ turnId: 't1', index: 1, model: 'claude-haiku-5-5' })).toMatchObject({
@@ -493,12 +472,13 @@ test('a fallback in the same turn is left alone, and the next turn routes again'
 })
 
 test('a phase change after a fallback still routes', async ($, on) => {
-  const { step, route, mode, approve } = await boot($, on)
+  const { step, route, mode, exitPlan } = await boot($, on)
   await route('on')
-  await mode('plan')
+  mode(MODE.plan)
   await step({ turnId: 't1', index: 0 })
   await step({ turnId: 't1', index: 1, model: 'claude-haiku-5-5' })
-  await approve('default')
+  await exitPlan()
+  mode(MODE.normal)
   expect(await step({ turnId: 't1', index: 2, model: 'claude-haiku-5-5' })).toMatchObject({
     model: 'sonnet',
   })
@@ -560,13 +540,14 @@ test('bad /route input names the problem and shows the usage', async ($, on) => 
 })
 
 test('the status shortens ids and keeps other names', async ($, on) => {
-  const { route, statuses, mode } = await boot($, on)
+  const { route, statuses, mode, step } = await boot($, on)
   await route('base my-gateway-model')
   await route('on')
   expect(statuses.at(-1)).toBe('route: base · my-gateway-model')
   await route('base session')
   expect(statuses.at(-1)).toBe('route: base · session')
-  await mode('plan')
+  mode(MODE.plan)
+  await step()
   expect(statuses.at(-1)).toBe('route: plan · fable')
 })
 
@@ -583,9 +564,9 @@ test('options override the defaults', { options: OPTIONS }, async ($, on) => {
   const { step, route, mode, approve } = await boot($, on)
   await route('on')
   expect(await step()).toMatchObject({ model: 'sonnet', effort: 'high' })
-  await mode('plan')
+  mode(MODE.plan)
   expect(await step()).toMatchObject({ model: 'opus', effort: 'xhigh' })
-  await approve('default')
+  await approve()
   expect(await step()).toMatchObject({ model: 'haiku', effort: 'low' })
 })
 
