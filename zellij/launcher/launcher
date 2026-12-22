@@ -22,6 +22,13 @@
 #
 # LaunchServices also starts the app in /, which a newly created session would take
 # as the directory of its first pane, so the home directory is named instead.
+#
+# Copies go through pbcopy. By default zellij sends the selection to the window as
+# an OSC 52 sequence, and the Zellij terminal truncates one at 8192 bytes and drops
+# it, so a selection over about 6 KB shows "copied" and leaves the clipboard as it
+# was (zellij-org/zellij#6057). The option can go once a release after 0.46.1
+# carries the fix (zellij-org/zellij#6062). The app starts with no locale, in which
+# pbcopy reads its input as Mac Roman, so the command sets LC_CTYPE.
 
 SESSION="💻"
 ZELLIJ_APP="$HOME/Applications/Zellij.app"
@@ -33,4 +40,4 @@ if [ ! -d "$ZELLIJ_APP" ]; then
 	exit 1
 fi
 
-exec /usr/bin/open -n --env "ZELLIJ_SOCKET_DIR=$SOCKET_DIR" --env "PATH=${LOGIN_PATH:-$PATH}" -a "$ZELLIJ_APP" --args terminal --create --working-directory "$HOME" "$SESSION"
+exec /usr/bin/open -n --env "ZELLIJ_SOCKET_DIR=$SOCKET_DIR" --env "PATH=${LOGIN_PATH:-$PATH}" -a "$ZELLIJ_APP" --args terminal --create --working-directory "$HOME" "$SESSION" options --copy-command "env LC_CTYPE=UTF-8 pbcopy"

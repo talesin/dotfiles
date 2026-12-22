@@ -216,10 +216,17 @@ if zellij-autostart-wanted; then
       sleep 0.1
     done
   fi
+  # On macOS copies go through pbcopy rather than OSC 52, which the Zellij
+  # terminal drops above about 6 KB (see zellij/launcher/launcher). Elsewhere
+  # OSC 52 stays, so a copy over SSH reaches the local clipboard.
+  zellij_options=()
+  if is-mac && [ -z "$SSH_CONNECTION$SSH_TTY" ]; then
+    zellij_options=(options --copy-command "env LC_CTYPE=UTF-8 pbcopy")
+  fi
   if [[ "$TERM_PROGRAM" == "vscode" ]]; then
-    exec zellij attach --create "vscode-$(basename "$PWD")"
+    exec zellij attach --create "vscode-$(basename "$PWD")" "${zellij_options[@]}"
   else
-    exec zellij attach --create "💻"
+    exec zellij attach --create "💻" "${zellij_options[@]}"
   fi
 fi
 
