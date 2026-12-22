@@ -1,0 +1,24 @@
+# Put Homebrew ahead of the system directories, so python3 and friends resolve
+# to Homebrew rather than the copies macOS ships in /usr/bin. Sourced by env and
+# paths, in both zsh and bash.
+#
+# path_helper lists /opt/homebrew/bin after /usr/bin, and add-path leaves an
+# entry that is already present where it is. The directories go directly before
+# /usr/bin, not at the front, so an active virtualenv, nvm and ~/.local/bin keep
+# their precedence. libexec/bin holds the unversioned python and pip.
+for _brew_dir in /opt/homebrew/bin /opt/homebrew/opt/python/libexec/bin; do
+    [ -d "$_brew_dir" ] || continue
+    _path=":$PATH:"
+    case "$_path" in
+        *:/usr/bin:*) ;;
+        *) continue ;;
+    esac
+    case "${_path%%:/usr/bin:*}:" in
+        *":$_brew_dir:"*) continue ;;
+    esac
+    _path="${_path//:$_brew_dir:/:}"
+    _path="${_path%%:/usr/bin:*}:$_brew_dir:/usr/bin:${_path#*:/usr/bin:}"
+    _path="${_path#:}"
+    export PATH="${_path%:}"
+done
+unset _brew_dir _path

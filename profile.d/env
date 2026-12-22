@@ -34,6 +34,8 @@ case $- in
         ;;
 esac
 
+source "$HOME/.profile.d/homebrew-path"
+
 # Load local environment overrides. This file is for plain exports: it is read
 # by every zsh, before any function is defined. Anything that needs a function
 # from ~/.functions or the Homebrew environment goes in ~/.config/shell.local,
