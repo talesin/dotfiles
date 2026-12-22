@@ -34,7 +34,10 @@ case $- in
         ;;
 esac
 
-# Load local environment overrides
+# Load local environment overrides. This file is for plain exports: it is read
+# by every zsh, before any function is defined. Anything that needs a function
+# from ~/.functions or the Homebrew environment goes in ~/.config/shell.local,
+# which shell-common.sh sources.
 if [ -f $HOME/.config/env.local ]; then
     source $HOME/.config/env.local
 fi

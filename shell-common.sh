@@ -70,6 +70,15 @@ if is-installed brew; then
   esac
 fi
 
+# Local interactive-shell additions (untracked, per machine). Sourced here so
+# the file can use the functions in ~/.functions and the Homebrew environment
+# (HOMEBREW_PREFIX), neither of which exists when profile.d/env sources
+# ~/.config/env.local. ~/.local/bin is moved to the front after this, so a
+# local add-path cannot outrank it.
+if [ -f "$HOME/.config/shell.local" ]; then
+  source "$HOME/.config/shell.local"
+fi
+
 # brew shellenv prepends /opt/homebrew/bin, which would put a Homebrew or
 # npm-global binary ahead of the same tool in ~/.local/bin (the native claude
 # install lives there). Move ~/.local/bin back to the front, as profile.d/paths
