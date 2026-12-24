@@ -4,14 +4,28 @@
 # sniffed from the environment, since the primary profile deliberately leaves
 # CLAUDE_CONFIG_DIR unset.
 #
-# Two lines:
+# Two lines when they fit:
 #   <badge>  <dir> [wt:<name>]  (<branch> +S ~M)  <model>
 #   <bar> <pct>% | $<cost> | <m>m<s>s | 5h:<n>%
-# Line 1 shows the working directory with $HOME as ~, the worktree name when
-# the session runs in one, the git branch with the counts of staged (+S) and
-# unstaged (~M) changed files, and the model. Line 2 shows a 10-cell context
-# window bar (green below 70%, yellow to 89%, red from 90%), the session cost
-# and duration, and the five-hour rate limit when the payload carries it.
+# Three when the first is too wide:
+#   <badge>  <dir>
+#   [wt:<name>]  (<branch> +S ~M)  <model>
+#   <bar> ...
+# and when <badge>  <dir> is itself too wide, the directory is its folder name:
+#   <badge>  <folder>
+#   [wt:<name>]  (<branch> +S ~M)  <model>
+#   <bar> ...
+# The width comes from COLUMNS, which Claude Code sets on each run; there is no
+# tty to ask. A line may take COLUMNS - 4 columns, and the line with the model
+# leaves room for the route the model-router mod appends to it. When COLUMNS is
+# unset, not a number or zero, the two-line layout is printed.
+#
+# The line with the path shows the working directory with $HOME as ~. The
+# worktree name appears when the session runs in one, followed by the git branch
+# with the counts of staged (+S) and unstaged (~M) changed files, and the model.
+# The last line shows a 10-cell context window bar (green below 70%, yellow to
+# 89%, red from 90%), the session cost and duration, and the five-hour rate
+# limit when the payload carries it.
 # Every git call passes --no-optional-locks so the status line never holds the
 # index lock against the user's own git commands.
 #
@@ -91,16 +105,62 @@ if [ -n "$git_dir" ] && command -v git >/dev/null 2>&1; then
   fi
 fi
 
-line1="$badge"
-[ -n "$dir" ] && line1="${line1}  ${dir}"
-[ -n "$wt" ] && line1="${line1} ${dim}[wt:${wt}]${reset}"
+# head is the badge and directory, tail is everything after them. Each has a
+# twin without color codes, whose length is its width on screen.
+head="$badge"
+head_plain="$label"
+if [ -n "$dir" ]; then
+  head="${head}  ${dir}"
+  head_plain="${head_plain}  ${dir}"
+fi
+
+tail=""
+tail_plain=""
+if [ -n "$wt" ]; then
+  tail="${dim}[wt:${wt}]${reset}"
+  tail_plain="[wt:${wt}]"
+fi
 if [ -n "$branch" ]; then
   git_info="$branch"
-  [ "${staged:-0}" -gt 0 ] && git_info="${git_info} ${green}+${staged}${reset}"
-  [ "${modified:-0}" -gt 0 ] && git_info="${git_info} ${yellow}~${modified}${reset}"
-  line1="${line1}  (${git_info})"
+  git_plain="$branch"
+  if [ "${staged:-0}" -gt 0 ]; then
+    git_info="${git_info} ${green}+${staged}${reset}"
+    git_plain="${git_plain} +${staged}"
+  fi
+  if [ "${modified:-0}" -gt 0 ]; then
+    git_info="${git_info} ${yellow}~${modified}${reset}"
+    git_plain="${git_plain} ~${modified}"
+  fi
+  tail="${tail:+${tail}  }(${git_info})"
+  tail_plain="${tail_plain:+${tail_plain}  }(${git_plain})"
 fi
-[ -n "$model" ] && line1="${line1}  ${model}"
+if [ -n "$model" ]; then
+  tail="${tail:+${tail}  }${model}"
+  tail_plain="${tail_plain:+${tail_plain}  }${model}"
+fi
+
+# On one line the worktree name sits one space after the directory.
+gap="  "
+[ -n "$wt" ] && gap=" "
+line1="${head}${tail:+${gap}${tail}}"
+line1_plain="${head_plain}${tail_plain:+${gap}${tail_plain}}"
+
+width="${COLUMNS:-0}"
+case "$width" in ''|*[!0-9]*) width=0 ;; esac
+max=$((width - 4))
+# the width of " → sonnet · exec"
+route_reserve=16
+
+tail_line=""
+if [ "$width" -gt 0 ] && [ -n "$dir" ] && [ -n "$tail" ] &&
+  [ $((${#line1_plain} + route_reserve)) -gt "$max" ]; then
+  # ~ and / have no shorter form
+  if [ "${#head_plain}" -gt "$max" ] && [ -n "${dir##*/}" ]; then
+    head="${badge}  ${dir##*/}"
+  fi
+  line1="$head"
+  tail_line="$tail"
+fi
 
 case "$pct" in ''|*[!0-9]*) pct=0 ;; esac
 case "$dur_ms" in ''|*[!0-9]*) dur_ms=0 ;; esac
@@ -125,8 +185,10 @@ cost_fmt="$(LC_ALL=C printf '%.2f' "$cost" 2>/dev/null)" || cost_fmt="0.00"
 secs=$((dur_ms / 1000))
 sep=" ${dim}|${reset} "
 
-line2="${bar_color}${bar}${reset} ${pct}%${sep}${yellow}\$${cost_fmt}${reset}${sep}$((secs / 60))m$((secs % 60))s"
-[ -n "$five" ] && line2="${line2}${sep}${dim}5h:${five}%${reset}"
+bar_line="${bar_color}${bar}${reset} ${pct}%${sep}${yellow}\$${cost_fmt}${reset}${sep}$((secs / 60))m$((secs % 60))s"
+[ -n "$five" ] && bar_line="${bar_line}${sep}${dim}5h:${five}%${reset}"
 
-printf '%s\n%s\n' "$line1" "$line2"
+printf '%s\n' "$line1"
+[ -n "$tail_line" ] && printf '%s\n' "$tail_line"
+printf '%s\n' "$bar_line"
 exit 0

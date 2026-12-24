@@ -89,6 +89,8 @@ const lines: [name: string, exec: string, enabled: boolean, text: string | null,
   ['routing off and no text', 'sonnet', false, null, null],
   ['no text', 'sonnet', true, null, 'route: exec · sonnet'],
   ['two lines', 'sonnet', true, `${TEXT}\ncontext 10%`, `${TEXT} → sonnet · exec\ncontext 10%`],
+  ['three lines', 'sonnet', true, `PRIMARY ~/x\n${TEXT}\ncontext 10%`, `PRIMARY ~/x\n${TEXT} → sonnet · exec\ncontext 10%`],
+  ['two lines and a trailing newline', 'sonnet', true, `${TEXT}\ncontext 10%\n`, `${TEXT} → sonnet · exec\ncontext 10%\n`],
 ]
 
 for (const [name, model, enabled, text, expected] of lines) {
