@@ -107,8 +107,15 @@ const boot = async (
     await step({ turnId: 'approval' })
   }
 
-  const prompt = (origin: PromptOrigin = { kind: 'composer' }, isMeta = false) =>
-    $.prompt.submit({ text: 'go on', wait: false, origin, ...(isMeta ? { isMeta: true as const } : {}) })
+  // turnId: the turn that was running when the prompt was typed
+  const prompt = (origin: PromptOrigin = { kind: 'composer' }, isMeta = false, turnId?: string) =>
+    $.prompt.submit({
+      text: 'go on',
+      wait: false,
+      origin,
+      ...(isMeta ? { isMeta: true as const } : {}),
+      ...(turnId ? { turnId } : {}),
+    })
 
   const newSession = (id?: string) => $.session.load(id ? { id } : {})
 
@@ -223,6 +230,16 @@ test('ExitPlanMode outside plan mode starts nothing, now or at the next plan mod
   await step()
   mode(MODE.normal)
   expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
+})
+
+test('a prompt typed while a turn runs keeps the exec phase, and one typed after it ends it', async ($, on) => {
+  const { step, route, approve, prompt } = await boot($, on)
+  await route('on')
+  await approve()
+  await prompt({ kind: 'composer' }, false, 'approval')
+  expect(await step({ turnId: 'approval', index: 2 })).toMatchObject({ model: 'sonnet' })
+  await prompt()
+  expect(await step({ turnId: 't2' })).toMatchObject({ model: 'claude-opus-5-5' })
 })
 
 for (const origin of [{ kind: 'composer' }, { kind: 'bridge' }, { kind: 'sdk' }] as const) {

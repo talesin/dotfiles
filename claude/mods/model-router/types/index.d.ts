@@ -8,7 +8,7 @@ export type EffortSetting = 'session' | Effort
 export type Phase = { model?: string; effort?: EffortSetting }
 
 // plan: plan mode is on. exec: an approved plan is being carried out, until the
-// next typed prompt. base: everything else.
+// next prompt typed while no turn runs. base: everything else.
 export type PhaseName = 'plan' | 'exec' | 'base'
 
 export type RouterState = {

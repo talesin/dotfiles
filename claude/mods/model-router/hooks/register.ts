@@ -118,9 +118,11 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // a typed prompt ends exec; one a task notification or a wakeup sent does not
+  // A prompt typed while no turn runs ends exec. One typed over a running turn
+  // (it carries that turn's id) steers the plan, and one a task notification or a
+  // wakeup sent is not typed.
   on('prompt.submit', async ($, e, next) => {
-    if (!e.isMeta && isTypedOrigin(e.origin)) await advance($, options, { kind: 'prompt' })
+    if (!e.isMeta && e.turnId === undefined && isTypedOrigin(e.origin)) await advance($, options, { kind: 'prompt' })
     return next(e)
   })
 

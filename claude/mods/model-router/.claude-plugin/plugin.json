@@ -19,7 +19,7 @@
     "execModel": {
       "type": "string",
       "title": "Execution model",
-      "description": "Model for requests that execute an approved plan, up to the next typed prompt. \"session\" keeps the session's model.",
+      "description": "Model for requests that execute an approved plan, up to the next prompt typed after Claude has finished its turn. \"session\" keeps the session's model.",
       "default": "sonnet"
     },
     "execEffort": {

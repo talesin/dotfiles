@@ -51,13 +51,13 @@ export const resolve = (state: RouterState, options: Options): Phases => ({
 
 // What moves the phase: the permission mode now in force (read from the engine),
 // whether ExitPlanMode was called since the mode last read plan, or a prompt a
-// person typed.
+// person typed while no turn was running.
 export type Signal =
   | { kind: 'mode'; mode: string; approvedPlan: boolean }
   | { kind: 'prompt' }
 
 export const transition = (phase: PhaseName, signal: Signal): PhaseName => {
-  // a typed prompt ends exec; in plan mode it changes nothing
+  // a prompt typed while no turn runs ends exec; in plan mode it changes nothing
   if (signal.kind === 'prompt') return phase === 'plan' ? 'plan' : 'base'
   if (signal.mode === 'plan') return 'plan'
   // ExitPlanMode outside plan mode starts nothing
