@@ -42,6 +42,8 @@ Start a routed session with `claude --fableplan`. It adds `--model opus` and tur
 
 `claude --fableplan --save` remembers the choice for the current folder and everything below it, so plain `claude` is routed there. It adds a `fableplan <path>` line to `~/.config/claude-profiles` and does not start a session. `--no-fableplan` turns it off for one run, and `--no-fableplan --save` for a folder; the closest folder wins. For every folder, add the line `fableplan /` by hand.
 
+Folders in `~/.config/claude-profiles`, for profiles and routing alike, are compared after resolving symlinks, so one entry covers every way into a folder. A linked git worktree takes its main repository's entries unless an entry names the worktree or a folder inside it. `--save` records the resolved path of the current folder. It also removes entries that decide nothing, and prints each one: a second entry for the same folder, and a worktree's entry that matches what its main repository gives it.
+
 Setting `CLAUDE_MODEL_ROUTER=on` before `claude` turns routing on with the configured models, `CLAUDE_MODEL_ROUTER=<model>` with that execution model, and `CLAUDE_MODEL_ROUTER=session` leaves the execution model as the session's. The mod unsets the variable so nested `claude` processes are not routed.
 
 Change routing inside a session with `/route`:

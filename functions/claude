@@ -2,8 +2,8 @@
 #
 # Profile resolution, first hit wins:
 #   1. --primary or --secondary on the command line (this run only, nothing written).
-#   2. The entry in ~/.config/claude-profiles with the longest path that equals $PWD
-#      or is an ancestor of it.
+#   2. The entry in ~/.config/claude-profiles with the longest path that equals the
+#      current directory or is an ancestor of it.
 #   3. The "default" line of that file.
 #   4. primary (also when the file is missing).
 #
@@ -12,9 +12,19 @@
 #   <primary|secondary> <absolute path>     (the path is the rest of the line)
 #   <fableplan|no-fableplan> <absolute path>
 #
-# claude --primary --save / claude --secondary --save records $PWD against that
-# profile in the file (creating it with "default primary" when absent, replacing an
-# existing entry for the same path) and returns without launching Claude.
+# Paths are compared with symlinks resolved, on both sides; an entry whose directory
+# does not exist is compared as written. In a linked git worktree, the same subfolder
+# of the main worktree is matched too, so the main repository's entries apply unless
+# one names the worktree or a folder inside it. Such an entry beats any match on the
+# main worktree; otherwise the longest match across the two wins, and on equal
+# length the one on the current directory does.
+#
+# claude --primary --save / claude --secondary --save records the current directory,
+# symlinks resolved, against that profile in the file (creating it with "default
+# primary" when absent, replacing an existing entry for the same directory) and
+# returns without launching Claude. It also removes, and prints, every entry that
+# decides nothing: a later entry of the same kind for the same directory, and one in
+# a linked worktree whose main worktree gives the same value.
 #
 # Primary runs the CLI with CLAUDE_CONFIG_DIR untouched, so Claude's own default
 # (~/.claude) applies. Secondary points CLAUDE_CONFIG_DIR at ~/.claude-secondary,
@@ -26,14 +36,15 @@
 # run, which turns on the model-router mod with the session's own model for the base
 # phase. It combines with the profile flags.
 # --no-fableplan is the opposite. Without either flag, the fableplan or no-fableplan
-# entry with the longest path equal to or above $PWD decides, whatever the profile.
-# With --save, either flag records $PWD the way the profile flags do, and one command
-# can save both a profile and a fableplan choice.
+# entry with the longest path equal to or above the current directory decides,
+# whatever the profile. With --save, either flag records the directory the way the
+# profile flags do, and one command can save both a profile and a fableplan choice.
 local -a args
 local a line key value entry tmp
-local explicit="" save=0 fableplan="" best_fableplan="" best_fableplan_len=-1 has_primary=0 has_secondary=0
+local here info common gitdir top prefix main_here="" score
+local explicit="" save=0 fableplan="" best_fableplan="" best_fableplan_score=-1 has_primary=0 has_secondary=0
 local has_fableplan=0 has_no_fableplan=0
-local profile="" default_profile="" best_profile="" best_len=-1 lineno=0 existed=0
+local profile="" default_profile="" best_profile="" best_score=-1 lineno=0 existed=0
 local config="$HOME/.config/claude-profiles"
 local config_dir="$HOME/.claude-secondary"
 
@@ -67,6 +78,9 @@ elif [ "$has_secondary" = 1 ]; then
   explicit=secondary
 fi
 
+# Physical paths are what entries are compared with; builtin cd skips any cd wrapper.
+here=$(pwd -P 2>/dev/null) || here=$PWD
+
 if [ "$save" = 1 ]; then
   if [ -z "$explicit$fableplan" ]; then
     echo "claude: --save needs --primary, --secondary, --fableplan or --no-fableplan" >&2
@@ -81,7 +95,13 @@ if [ "$save" = 1 ]; then
         key=${line%% *}
         value=${line#* }
         entry=${value%/}
-        if [ "$key" != "$line" ] && [ "$entry" = "${PWD%/}" ]; then
+        case "$key:$entry" in
+          primary:/*|secondary:/*|fableplan:/*|no-fableplan:/*)
+            entry=$(builtin cd -P -- "$entry" >/dev/null 2>&1 && pwd -P) || entry=${value%/}
+            entry=${entry%/}
+            ;;
+        esac
+        if [ "$key" != "$line" ] && [ "$entry" = "${here%/}" ]; then
           # Only the kind of entry being saved is replaced.
           case "$key" in
             primary|secondary) [ -n "$explicit" ] && continue ;;
@@ -93,16 +113,109 @@ if [ "$save" = 1 ]; then
     else
       printf '%s\n' "default primary"
     fi
-    if [ -n "$explicit" ]; then printf '%s %s\n' "$explicit" "$PWD"; fi
-    if [ -n "$fableplan" ]; then printf '%s %s\n' "$fableplan" "$PWD"; fi
+    if [ -n "$explicit" ]; then printf '%s %s\n' "$explicit" "$here"; fi
+    if [ -n "$fableplan" ]; then printf '%s %s\n' "$fableplan" "$here"; fi
   } > "$tmp" || { rm -f "$tmp"; return 1; }
+
+  # Prune: list the line numbers of entries that decide nothing. Each entry goes to
+  # awk as "entry <line number> <key> <resolved path>", followed by what git says
+  # about that directory (nothing outside a repository).
+  while IFS= read -r line || [ -n "$line" ]; do
+    lineno=$((lineno + 1))
+    key=${line%% *}
+    value=${line#* }
+    entry=${value%/}
+    case "$key:$value" in
+      primary:/*|secondary:/*|fableplan:/*|no-fableplan:/*) ;;
+      *) continue ;;
+    esac
+    if [ -n "$entry" ]; then
+      entry=$(builtin cd -P -- "$entry" >/dev/null 2>&1 && pwd -P) || entry=${value%/}
+    fi
+    printf 'entry %s %s %s\n' "$lineno" "$key" "$entry"
+    git -C "${entry:-/}" rev-parse --path-format=absolute --git-common-dir --git-dir \
+      --show-toplevel --show-prefix 2>/dev/null </dev/null
+  done < "$tmp" | awk '
+    function under(dir, base) { return index(dir "/", base "/") == 1 }
+    # the fourth line from git, the path inside the worktree, can be any text
+    k == 3 {
+      k = 4
+      if (common ~ /\/\.git$/ && common != gitdir) {
+        sub(/\/\.git$/, "", common)
+        main[n] = common "/" $0
+        sub(/\/$/, "", main[n])
+      }
+      next
+    }
+    /^entry / {
+      n++; k = 0
+      line[n] = $2; key[n] = $3
+      kind[n] = ($3 ~ /fableplan$/) ? "fableplan" : "profile"
+      dir[n] = substr($0, length($2) + length($3) + 9)
+      next
+    }
+    { k++; if (k == 1) common = $0; else if (k == 2) gitdir = $0; else top[n] = $0 }
+    END {
+      # The first of two entries for one directory decides.
+      for (i = 2; i <= n; i++)
+        for (j = 1; j < i; j++)
+          if (!drop[j] && kind[j] == kind[i] && dir[j] == dir[i]) drop[i] = 1
+      # An entry in a linked worktree goes when the main worktree gives the same
+      # value there and has no other value further down.
+      for (i = 1; i <= n; i++) {
+        if (drop[i] || !(i in main)) continue
+        best = -1; winner = 0; keep = 0
+        for (j = 1; j <= n; j++) {
+          if (j == i || drop[j] || kind[j] != kind[i]) continue
+          score = -1; inherited = 0
+          if (under(dir[i], dir[j])) {
+            if (under(dir[j], top[i])) keep = 1
+            score = length(dir[j]) * 2 + 1
+          } else if (under(main[i], dir[j])) {
+            score = length(dir[j]) * 2; inherited = 1
+          } else if (under(dir[j], main[i]) && key[j] != key[i]) keep = 1
+          if (score > best) { best = score; winner = inherited ? j : 0 }
+        }
+        if (!keep && winner && key[winner] == key[i]) drop[i] = 1
+      }
+      for (i = 1; i <= n; i++) if (drop[i]) print line[i]
+    }' > "$tmp.drop"
+  if [ -s "$tmp.drop" ]; then
+    awk 'NR == FNR { drop[$1]; next } !(FNR in drop)' "$tmp.drop" "$tmp" > "$tmp.kept" &&
+      awk 'NR == FNR { drop[$1]; next } FNR in drop { print "claude: removed redundant entry: " $0 }' \
+        "$tmp.drop" "$tmp" &&
+      mv "$tmp.kept" "$tmp" || { rm -f "$tmp" "$tmp.drop" "$tmp.kept"; return 1; }
+  fi
+  rm -f "$tmp.drop"
   mv "$tmp" "$config" || { rm -f "$tmp"; return 1; }
-  echo "claude: $PWD -> $explicit${explicit:+${fableplan:+, }}$fableplan (~/.config/claude-profiles)"
+  echo "claude: $here -> $explicit${explicit:+${fableplan:+, }}$fableplan (~/.config/claude-profiles)"
   return 0
 fi
 
 # The file is skipped only when the command line settles both choices.
 if [ -r "$config" ] && { [ -z "$explicit" ] || [ -z "$fableplan" ]; }; then
+  # In a linked worktree the git dir differs from the common dir, which is the main
+  # worktree's .git. --show-toplevel makes the call fail outside a working tree, and
+  # the prefix line is empty at the worktree root.
+  if info=$(git rev-parse --path-format=absolute --git-common-dir --git-dir \
+    --show-toplevel --show-prefix 2>/dev/null); then
+    {
+      IFS= read -r common
+      IFS= read -r gitdir
+      IFS= read -r top
+      IFS= read -r prefix
+    } <<EOF
+$info
+EOF
+    case "$common" in
+      */.git)
+        if [ "$common" != "$gitdir" ]; then
+          main_here=${common%/.git}/$prefix
+          main_here=${main_here%/}
+        fi
+        ;;
+    esac
+  fi
   while IFS= read -r line || [ -n "$line" ]; do
     lineno=$((lineno + 1))
     case "$line" in
@@ -128,22 +241,45 @@ if [ -r "$config" ] && { [ -z "$explicit" ] || [ -z "$fableplan" ]; }; then
           return 2
         fi
         entry=${value%/}
-        case "$PWD/" in
+        # An empty entry stands for "/", and cd would not move for it.
+        case "$entry" in
+          /*)
+            entry=$(builtin cd -P -- "$entry" >/dev/null 2>&1 && pwd -P) || entry=${value%/}
+            entry=${entry%/}
+            ;;
+        esac
+        # Twice the length, plus one for the current directory itself, so that it
+        # beats a main worktree match of equal length. A sibling worktree's path can
+        # be shorter than the main one, so an entry inside the linked worktree is
+        # ranked above every main worktree match.
+        score=-1
+        case "$here/" in
           "$entry"/*)
-            case "$key" in
-              primary|secondary)
-                if [ "${#entry}" -gt "$best_len" ]; then
-                  best_len=${#entry}
-                  best_profile=$key
-                fi
-                ;;
-              *)
-                if [ "${#entry}" -gt "$best_fableplan_len" ]; then
-                  best_fableplan_len=${#entry}
-                  best_fableplan=$key
-                fi
-                ;;
-            esac
+            score=$((${#entry} * 2 + 1))
+            if [ -n "$main_here" ]; then
+              case "$entry/" in
+                "$top"/*) score=$((score + 1000000)) ;;
+              esac
+            fi
+            ;;
+        esac
+        if [ "$score" = -1 ] && [ -n "$main_here" ]; then
+          case "$main_here/" in
+            "$entry"/*) score=$((${#entry} * 2)) ;;
+          esac
+        fi
+        case "$key" in
+          primary|secondary)
+            if [ "$score" -gt "$best_score" ]; then
+              best_score=$score
+              best_profile=$key
+            fi
+            ;;
+          *)
+            if [ "$score" -gt "$best_fableplan_score" ]; then
+              best_fableplan_score=$score
+              best_fableplan=$key
+            fi
             ;;
         esac
         ;;
