@@ -330,7 +330,7 @@ test('the environment variable turns routing on with that exec model, then is un
   expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
   await approve()
   expect(await step()).toMatchObject({ model: 'haiku', effort: 'medium' })
-  expect(statuses.at(-1)).toBe('route: exec · haiku')
+  expect(statuses.at(-1)).toBe('route: exec · haiku medium')
 })
 
 test('the variable set to "on" routes with the configured models', async ($, on) => {
@@ -350,7 +350,7 @@ test('the variable set to "session" routes plan only', async ($, on) => {
   expect(statuses.at(-1)).toBe('route: plan · fable')
   await approve()
   expect(await step({ model: 'claude-sonnet-5-5' })).toMatchObject({ model: 'claude-sonnet-5-5' })
-  expect(statuses.at(-1)).toBe('route: exec · session')
+  expect(statuses.at(-1)).toBe('route: exec · session medium')
 })
 
 test('a blank variable changes nothing but is still unset', async ($, on) => {
@@ -365,7 +365,7 @@ test('a new session after a plan approval keeps exec until a typed prompt', asyn
   await approve()
   await newSession()
   expect(await step()).toMatchObject({ model: 'sonnet' })
-  expect(statuses.at(-1)).toBe('route: exec · sonnet')
+  expect(statuses.at(-1)).toBe('route: exec · sonnet medium')
   await prompt()
   expect(await step()).toMatchObject({ model: 'claude-opus-5-5' })
   expect(statuses.at(-1)).toBe('route: base · session')
@@ -425,7 +425,7 @@ test('saved state is restored', async ($, on) => {
   }))
   const { step, statuses } = await boot($, on)
   expect(await step()).toMatchObject({ model: 'opus', effort: 'max' })
-  expect(statuses.at(-1)).toBe('route: plan · opus')
+  expect(statuses.at(-1)).toBe('route: plan · opus max')
 })
 
 test('saved state from before the base phase gets its defaults', async ($, on) => {
@@ -443,7 +443,7 @@ test('a saved phase is restored', async ($, on) => {
   }))
   const { step, statuses } = await boot($, on)
   expect(await step()).toMatchObject({ model: 'sonnet', effort: 'medium' })
-  expect(statuses.at(-1)).toBe('route: exec · sonnet')
+  expect(statuses.at(-1)).toBe('route: exec · sonnet medium')
 })
 
 // state from the version that saved `mode` and `executing` in place of `phase`
@@ -627,7 +627,7 @@ test('the exec phase goes on line 1 of the status line', async ($, on) => {
   await route('on')
   await approve()
   const ui = await render(LINE)
-  expect(lines.at(-1)).toBe('PRIMARY ~/x (main)  Opus 5.5 → sonnet · exec\ncontext 10%')
+  expect(lines.at(-1)).toBe('PRIMARY ~/x (main)  Opus 5.5 → sonnet medium · exec\ncontext 10%')
   await ui.unmount()
 })
 
@@ -641,7 +641,7 @@ test('the first render clears the pinned line, and phase changes redraw the stat
 
   await approve()
   await ui.find({ type: 'Text' })
-  expect(lines.at(-1)).toBe('PRIMARY ~/x (main)  Opus 5.5 → sonnet · exec\ncontext 10%')
+  expect(lines.at(-1)).toBe('PRIMARY ~/x (main)  Opus 5.5 → sonnet medium · exec\ncontext 10%')
   expect(statuses).toHaveLength(pinned)
   await ui.unmount()
 })
@@ -653,7 +653,7 @@ test('a main-thread request on another model changes what the line compares with
   await step({ turnId: 't2', model: 'claude-sonnet-5-5' })
   await step({ turnId: 't3', agentId: 'a1', model: 'claude-haiku-5-5' })
   const ui = await render('Sonnet 5.5')
-  expect(lines.at(-1)).toBe('Sonnet 5.5 · exec')
+  expect(lines.at(-1)).toBe('Sonnet 5.5 → medium · exec')
   await ui.unmount()
 })
 
@@ -661,6 +661,6 @@ test('with no status line drawn, the pinned line follows the phase', async ($, o
   const { route, approve, statuses, lines } = await boot($, on)
   await route('on')
   await approve()
-  expect(statuses.at(-1)).toBe('route: exec · sonnet')
+  expect(statuses.at(-1)).toBe('route: exec · sonnet medium')
   expect(lines).toEqual([])
 })

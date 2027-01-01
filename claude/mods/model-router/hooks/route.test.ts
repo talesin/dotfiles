@@ -99,3 +99,17 @@ for (const [name, model, enabled, text, expected] of lines) {
     expect(withRoute(text, state, resolve(state, {}), SESSION)).toBe(expected)
   })
 }
+
+const withEffort: [name: string, exec: string, text: string | null, expected: string][] = [
+  ['another model', 'sonnet', TEXT, `${TEXT} → sonnet medium · exec`],
+  ["the session's model", 'opus', TEXT, `${TEXT} → medium · exec`],
+  ['a "session" target', 'session', TEXT, `${TEXT} → medium · exec`],
+  ['no text', 'sonnet', null, 'route: exec · sonnet medium'],
+]
+
+for (const [name, model, text, expected] of withEffort) {
+  test(`the status line with an effort and ${name}`, () => {
+    const state = { ...initialState(), enabled: true, phase: 'exec' as const, exec: { model, effort: 'medium' as const } }
+    expect(withRoute(text, state, resolve(state, {}), SESSION)).toBe(expected)
+  })
+}

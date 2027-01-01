@@ -148,8 +148,8 @@ line1_plain="${head_plain}${tail_plain:+${gap}${tail_plain}}"
 width="${COLUMNS:-0}"
 case "$width" in ''|*[!0-9]*) width=0 ;; esac
 max=$((width - 4))
-# the width of " → sonnet · exec"
-route_reserve=16
+# the width of " → sonnet medium · exec"
+route_reserve=23
 
 tail_line=""
 if [ "$width" -gt 0 ] && [ -n "$dir" ] && [ -n "$tail" ] &&

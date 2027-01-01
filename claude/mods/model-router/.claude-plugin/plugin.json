@@ -1,6 +1,6 @@
 {
   "name": "model-router",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Sends planning requests, plan-execution requests and all other requests to separate models",
   "userConfig": {
     "planModel": {

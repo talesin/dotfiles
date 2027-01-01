@@ -142,12 +142,15 @@ export const shortModel = (model: string): string => /^claude-([a-z]+)-\d/.exec(
 
 export const statusText = (state: RouterState, phases: Phases): string | undefined => {
   if (!state.enabled) return undefined
-  return `route: ${state.phase} · ${shortModel(phases[state.phase].model)}`
+  const { model, effort } = phases[state.phase]
+  const level = effort === 'session' ? '' : ` ${effort}`
+  return `route: ${state.phase} · ${shortModel(model)}${level}`
 }
 
 // The status line text with the route after the session model it names: on the
 // line before the last non-empty one, which is the context bar, or on the only
-// line. The route alone when there is no status line text.
+// line. The route alone when there is no status line text. An arrow names what
+// the phase changes: a model other than the session's, then an effort level.
 export const withRoute = (
   text: string | null,
   state: RouterState,
@@ -158,8 +161,12 @@ export const withRoute = (
   if (text === null) return statusText(state, phases) ?? null
   const lines = text.split('\n')
   const at = Math.max(0, text.replace(/\n+$/, '').split('\n').length - 2)
-  const { model } = phases[state.phase]
-  const target = sameModel(model, sessionModel) ? '' : ` → ${shortModel(model)}`
+  const { model, effort } = phases[state.phase]
+  const changes = [
+    ...(sameModel(model, sessionModel) ? [] : [shortModel(model)]),
+    ...(effort === 'session' ? [] : [effort]),
+  ]
+  const target = changes.length === 0 ? '' : ` → ${changes.join(' ')}`
   return lines.map((line, i) => (i === at ? `${line}${target} · ${state.phase}` : line)).join('\n')
 }
 
