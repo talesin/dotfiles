@@ -1,0 +1,18 @@
+# Linux counterpart of the macOS launcher: opens a Zellij terminal window on the
+# "💻" session, creating it when it does not exist. The entry Zellij installs itself
+# starts a session with a generated name. install-zellij-launcher in setup-linux.sh
+# fills in the @...@ values. The socket directory must match profile.d/env: a desktop
+# session may start apps without the shell profile.
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Zellij 💻
+GenericName=Terminal Workspace
+Comment=Open the 💻 Zellij session
+Exec=env ZELLIJ_SOCKET_DIR=@SOCKET_DIR@ "@ZELLIJ@" terminal --create --working-directory "@HOME@" 💻
+TryExec=@ZELLIJ@
+Icon=dev.zellij.Zellij
+Terminal=false
+StartupNotify=true
+Categories=System;TerminalEmulator;
+Keywords=terminal;multiplexer;shell;workspace;

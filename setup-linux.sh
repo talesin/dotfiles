@@ -10,6 +10,8 @@ source "$DIR/setup-common.sh"
 mkdir -p "$HOME/.local/bin"
 export PATH="$HOME/.local/bin:$PATH"
 
+ZELLIJ_LAUNCHER="$HOME/.local/share/applications/zellij-session.desktop"
+
 # Install packages via system package manager (pre-built binaries, no compilation)
 function install-packages() {
 	echo "Installing packages..."
@@ -48,18 +50,37 @@ function install-zellij() {
 		version=$(latest-github-tag zellij-org/zellij) || return 1
 		local arch
 		arch=$(uname -m)
-		if [ "$arch" = "x86_64" ]; then
-			arch="x86_64-unknown-linux-musl"
-		elif [ "$arch" = "aarch64" ]; then
-			arch="aarch64-unknown-linux-musl"
-		else
+		if [ "$arch" != "x86_64" ] && [ "$arch" != "aarch64" ]; then
 			echo "Error: unsupported architecture '$arch' for zellij" >&2
 			return 1
 		fi
+		# The musl build cannot open the desktop terminal (`zellij terminal`).
+		local libc="gnu"
+		if is-musl; then
+			libc="musl"
+		fi
+		arch="${arch}-unknown-linux-${libc}"
 		curl -fsSL "https://github.com/zellij-org/zellij/releases/download/${version}/zellij-${arch}.tar.gz" | tar -xz -C "$HOME/.local/bin"
 	fi
 }
 
+# Prints the desktop entry for the "💻" session with this machine's paths filled in.
+function zellij-launcher-entry() {
+	local zellij
+	zellij=$(command -v zellij) || return 1
+	sed -e "s|@ZELLIJ@|$zellij|g" -e "s|@HOME@|$HOME|g" \
+		-e "s|@SOCKET_DIR@|${ZELLIJ_SOCKET_DIR:-/tmp/zellij}|g" \
+		"$DIR/zellij/launcher/zellij-session.desktop"
+}
+
+function install-zellij-launcher() {
+	# Zellij's own entry also installs the icon the launcher uses.
+	zellij setup --install-desktop-entry || return 1
+
+	echo "Installing $ZELLIJ_LAUNCHER"
+	mkdir -p "$(dirname "$ZELLIJ_LAUNCHER")"
+	zellij-launcher-entry >"$ZELLIJ_LAUNCHER"
+}
 
 function install-powershell() {
 	# Guard on a real interpreter, not "not-installed pwsh": after apply-dotfiles
@@ -340,6 +361,30 @@ function install-fonts() {
 		rm -rf fonts
 		popd >/dev/null
 	fi
+
+	install-nerd-font
+}
+
+# The font named in the `terminal` block of zellij/config.kdl. The Powerline Meslo
+# fonts have a different family name and lack the Nerd Font glyphs.
+function install-nerd-font() {
+	if nerd-font-installed; then
+		return 0
+	fi
+
+	echo "Installing MesloLGS Nerd Font Mono..."
+	local tmp font_dir="$HOME/.local/share/fonts/MesloLGSNerdFontMono" status=0
+	tmp=$(mktemp -d) || return 1
+	if curl -fsSL -o "$tmp/Meslo.tar.xz" https://github.com/ryanoasis/nerd-fonts/releases/latest/download/Meslo.tar.xz &&
+		tar -xJf "$tmp/Meslo.tar.xz" -C "$tmp"; then
+		mkdir -p "$font_dir" &&
+			cp "$tmp"/MesloLGSNerdFontMono-*.ttf "$font_dir/" &&
+			fc-cache -f "$font_dir" || status=1
+	else
+		status=1
+	fi
+	rm -rf "$tmp"
+	return $status
 }
 
 
@@ -361,14 +406,16 @@ function install-dotnet() {
 
 # Done-checks: return 0 when the step has nothing to do. Cheap, no side effects.
 function fonts-installed() {
-	is-installed fc-list && fc-list | grep -qi 'fira *code' && fc-list | grep -qi powerline
+	is-installed fc-list && fc-list | grep -qi 'fira *code' && fc-list | grep -qi powerline && nerd-font-installed
 }
+function nerd-font-installed() { fc-list | grep -q 'MesloLGS Nerd Font Mono'; }
+function zellij-launcher-current() { zellij-launcher-entry | cmp -s - "$ZELLIJ_LAUNCHER"; }
 function zellij-installed() { is-installed zellij; }
 function powershell-installed() { native-pwsh >/dev/null 2>&1; }
 function dotnet-installed() { [ -e "$HOME/.dotnet/dotnet" ]; }
 
 add-step install-packages   "System packages (apt/dnf/yum)"
-add-step install-fonts      "FiraCode and Powerline fonts"        fonts-installed
+add-step install-fonts      "FiraCode, Powerline and Nerd fonts"  fonts-installed
 add-step install-zellij     "zellij"                              zellij-installed
 add-step install-powershell "PowerShell"                          powershell-installed
 add-step install-dotnet     ".NET SDK (LTS and STS)"              dotnet-installed
@@ -378,6 +425,7 @@ fi
 add-step apply-dotfiles     "Symlink the dotfiles into place"
 add-step seed-gitconfig     "Git name and email in ~/.gitconfig"  git-identity-set
 add-step install-claude-settings "Claude Code settings, status line and global instructions" claude-settings-current
+add-step install-zellij-launcher "Zellij launcher entry"          zellij-launcher-current
 add-step install-node       "Node.js via nvm"                     node-installed
 add-step install-zsh        "zsh and Oh My Zsh"                   zsh-installed
 add-step install-bash       "Oh My Bash"                          bash-installed
