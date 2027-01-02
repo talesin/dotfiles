@@ -140,7 +140,9 @@ function install-node() {
         echo "Installing nvm"
         # Use latest stable NVM version
         NVM_VERSION=$(latest-github-tag nvm-sh/nvm) || return 1
-        curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION}/install.sh" | bash
+        # PROFILE=/dev/null keeps the installer from editing the shell startup files,
+        # which are symlinks into this repo; profile.d/env loads nvm.
+        curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION}/install.sh" | PROFILE=/dev/null bash
     fi
 
     # Load NVM
