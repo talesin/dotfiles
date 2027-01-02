@@ -5,12 +5,20 @@ UPDATED=`date -r $HOME/.updated +%s 2>/dev/null || echo 0`
 if [[ ! -z $FORCE ]] || [ $UPDATED -lt $YESTERDAY ]; then
   [[ -t 0 ]] || return 0
   echo -n "Update tools? [y/n] "
-  read -q update
-  if [ $update = "y" ]; then
+  # Read a single key: zsh spells this -k, bash -n.
+  local update=""
+  if [ -n "$ZSH_VERSION" ]; then
+    read -rk 1 update
+  else
+    read -rn 1 update
+  fi
+  echo
+  if [[ $update == [yY] ]]; then
     is-installed brew && brew update && brew upgrade
     # Zellij.app holds a copy of the zellij binary; keep it at the upgraded version.
     [ -d "$HOME/Applications/Zellij.app" ] && zellij setup --install-desktop-entry
     is-installed apt && sudo apt update && sudo apt upgrade -y
+    is-installed dnf && sudo dnf upgrade -y --refresh
     is-installed dotnet && update-dotnet
   fi
   touch $HOME/.updated
